@@ -1,6 +1,8 @@
 # 월하잔향 프로젝트 인수인계
 
-현재 버전은 **3.12.1**입니다. 루트의 HTML/CSS/JavaScript가 배포되는 게임이며, `moonlit-echo-github-v1.3.0-windows/`는 과거 배포본입니다.
+현재 버전은 **3.13.0**입니다. 루트의 HTML/CSS/JavaScript가 배포되는 게임이며, `moonlit-echo-github-v1.3.0-windows/`는 과거 배포본입니다.
+
+3.13.0: 2D판은 루트, 별도 1인칭 3D판은 `fps/index.html`에서 실행합니다. 두 저장 슬롯은 공유하지 않습니다. `fps/` 전체를 라이선스와 함께 배포해야 합니다. 3D의 물리와 입력, 모델 회귀 검사는 `node fps/qa-battle.cjs` 및 `node fps/qa-models.cjs`입니다.
 
 3.12.1: 잔영 소개를 본 뒤에는 같은 보스 구역에서 전투를 바로 재개합니다. 재대결 시작 위치는 보스 근처 안전한 바닥에서 찾으며 본편 저장을 변경하지 않습니다.
 

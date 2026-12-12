@@ -14,11 +14,12 @@ const types = {
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
+  ".woff2": "font/woff2",
 };
 
 createServer(async (request, response) => {
   const pathname = new URL(request.url || "/", "http://127.0.0.1").pathname;
-  const requested = pathname === "/" ? "/index.html" : pathname;
+  const requested = pathname === "/" ? "/index.html" : pathname === "/fps/" ? "/fps/index.html" : pathname;
   const file = normalize(join(root, requested.replace(/^\/+/, "")));
   if (!file.startsWith(normalize(root))) {
     response.writeHead(403).end("Forbidden");

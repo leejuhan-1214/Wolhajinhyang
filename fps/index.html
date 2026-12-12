@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#07131b"><title>월하잔향 3D  /  MOONLIT ECHO</title>
+<link rel="preload" as="font" href="vendor/black-han-sans/black-han-sans-korean-400-normal.woff2" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=1">
+</head><body>
+<canvas id="world" aria-label="월하잔향 3D 작전 화면" tabindex="0"></canvas>
+<canvas id="fx" aria-hidden="true"></canvas>
+<div id="shade"></div>
+<main id="title">
+  <div class="titleleft">
+    <div class="strap"><i class="crest"></i>백야 작전 <span class="bar"></span> <span>FIRST PERSON</span></div>
+    <h1>월하잔향</h1>
+    <div class="en">MOONLIT ECHO</div>
+    <nav><button id="launch" class="hot"><span>작전 시작</span><b>↗</b></button>
+      <button id="continue" hidden></button>
+      <button id="catalog"><i class="bracket"></i>기체 도감</button>
+      <button id="settings"><i class="sliders"></i>설정 및 조작법</button>
+    </nav>
+  </div>
+  <div id="menuFoot"><a href="../index.html">← 2D 원작</a><span>3D EDITION　 /　 01</span></div>
+  <div class="identity"><small>OPERATOR　 /　 M–07</small><strong>한서린</strong></div>
+</main>
+<div id="tools"><button id="sound" title="음소거" aria-label="음소거"><svg viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q20 12 16 16M19 5Q26 12 19 19"/></svg></button>
+<button id="full" aria-label="전체 화면" title="전체 화면"><svg viewBox="0 0 24 24"><path d="M4 10V4H10 M14 4H20V10 M20 14V20H14 M10 20H4V14"/></svg></button></div>
+<section id="viewer" hidden>
+<button class="back" id="exitView">←　돌아가기</button>
+<aside><div class="micro" id="unitCode"></div><h2 id="unitName"></h2><p id="lore"></p>
+<div class="poses"><button data-pose="idle" class="chosen">대기</button><button data-pose="run">달리기</button><button data-pose="attack">공격</button></div>
+<div class="tip">드래그 회전　·　휠 확대</div></aside>
+<div class="ribbon"><button id="prev" aria-label="이전 기체">‹</button><span id="count"></span><button id="next" aria-label="다음 기체">›</button></div>
+</section>
+<div id="combat" hidden>
+ <div id="mission"><b id="room"></b><span id="order"></span></div>
+ <button id="pause" aria-label="일시정지">Ⅱ</button>
+ <div id="boss" hidden><strong id="bossname"></strong><div><i id="bossbar"></i></div></div>
+ <div id="vitals"><div id="health"></div><div id="charges"><span id="dash"></span><span id="burst"></span></div></div>
+ <div id="ammo"><b></b> <span>/ 06</span><small id="reload"></small></div>
+ <div id="caption" hidden><b></b><span></span></div>
+ <div id="prompt" hidden></div>
+ <div id="touch"><div id="stick"><i></i></div>
+   <button data-t="fire">사격</button><button data-t="slice">발도</button><button data-t="jump">점프</button>
+   <button data-t="dash">회피</button><button data-t="pulse">버스트</button><button data-t="reload">장전</button>
+ </div>
+</div>
+<section class="modal" hidden id="dialog"><div class="panel">
+ <div class="micro" id="eyebrow"></div><h2 id="heading"></h2><p id="brief"></p>
+ <div id="choices"></div><div id="actions"></div>
+</div></section>
+<div id="load"><div class="boot"><i class="crest"></i><strong>월하잔향</strong><span id="status">3D 전장 준비 중</span><a href="../index.html" hidden>2D 원작 실행</a></div></div>
+<script src="../story-data.js?v=3.13.0"></script><script type="module" src="game.js?v=1"></script>
+<script>window.addEventListener('error',function(e){if(!document.querySelector('#load').hidden){document.querySelector('#status').textContent='3D 화면을 불러오지 못했어요. 하드웨어 가속을 켜고 새로고침해 주세요.';document.querySelector('#load a').hidden=false;}},true)</script>
+</body></html>

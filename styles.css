@@ -1596,6 +1596,14 @@ button:disabled {
 .touch-capable .start-controls { display: none; }
 .touch-capable .start-touch-hint { display: block; }
 
+.fps-link {
+  position:absolute; z-index:4; top:max(4%,env(safe-area-inset-top)); right:max(3.5%,env(safe-area-inset-right));
+  display:inline-flex; align-items:center; padding:.7em 1.1em;
+  color:#fff6ed; background:#111b27e8; border:1px solid #f47760b0; border-left:3px solid #ff674d;
+  font-weight:800; font-size:clamp(11px,1.2vw,17px); letter-spacing:.04em; text-decoration:none;
+  pointer-events:auto; touch-action:manipulation;
+}
+.fps-link:hover,.fps-link:focus-visible{background:#b7352b;color:white}
 .version-badge {
   position: absolute;
   right: max(12px, env(safe-area-inset-right));
