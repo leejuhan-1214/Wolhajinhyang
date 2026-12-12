@@ -355,7 +355,17 @@ function makeTrail(parent) {
     depthWrite:false,blending:THREE.AdditiveBlending,fog:false,toneMapped:false}));
   mesh.frustumCulled=false;parent.add(mesh);
   const sample=new THREE.Object3D(), v=new V();
-  return (p,aspectScale)=>{
+  let fiery=false;
+  return (p,aspectScale,flame)=>{
+    if(fiery!==!!flame){
+      fiery=!!flame;
+      const attr=geo.attributes.color;
+      for(let i=0;i<points;i++){
+        if(fiery){attr.setXYZ(i*2,.82,.06,.01);attr.setXYZ(i*2+1,1,.42,.036)}
+        else{attr.setXYZ(i*2,.02,.26,.47);attr.setXYZ(i*2+1,.1,.94,1)}
+      }
+      attr.needsUpdate=true;
+    }
     mesh.visible=p>.155 && p<.88;
     if(!mesh.visible)return;
     for(let i=0;i<points;i++) {
@@ -451,7 +461,7 @@ export function createViewmodel() {
       swordArm.lookAt(elbow);
       swordArm.scale.z=elbow.distanceTo(swordArm.position)/.405;
     }
-    ribbon(cut,aspectScale);
+    ribbon(cut,aspectScale,state.flame);
   }
   update(0);
   return {root,update};

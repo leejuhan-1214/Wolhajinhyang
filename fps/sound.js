@@ -160,6 +160,11 @@ function play(name) {
       air(2220,190,.32,.4);tone(215,64,.22,.13);tone(950,540,.26,.043,.013,'triangle');break;
     case 'clear':
       [392,587.33,783.99,987.77].forEach((hz,i)=>tone(hz,hz,.67,.093,i*.11));break;
+    case 'charge':
+      tone(126,860,1.34,.16,0,'triangle');air(440,6500,1.37,.26,0,.8);
+      tone(550,1100,.58,.08,.95);break;
+    case 'beam':
+      air(3200,143,.6,.62);tone(118,43,.55,.25);break;
     case 'enemy':
       if(!sample('rifle',.19,.86*variation))air(1100,320,.17,.27);
       tone(375,135,.1,.046,.002,'triangle');break;

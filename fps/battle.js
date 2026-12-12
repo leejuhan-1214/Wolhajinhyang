@@ -1,4 +1,10 @@
 import {chooseAttack} from './tactics.js?v=cast3';
+import * as forge from './forge.js?v=skills4';
+import * as arcana from './arcana.js?v=skills4';
+import * as archive from './archive.js?v=skills4';
+import * as lob from './lob.js?v=skills4';
+const school={breaker:forge,warden:forge,hunter:forge,furnace:forge,
+ oracle:arcana,weaver:arcana,revenant:arcana,censor:arcana,proxy:archive,echo:archive};
 export const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n));
 export const norm=(x,z)=>Math.hypot(x,z)||.00001;
 const around=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),TAU=Math.PI*2;
@@ -11,6 +17,8 @@ export const heights=Object.freeze({
  mutant:2.85,heavy:2.05
 });
 const durability={guard:3,rusher:2,shield:5,heavy:6,machinegun:4,piercer:3,mortar:3,drone:1,turret:8,mortarTurret:7};
+// Match game.js BOSS_DEFINITIONS. Hell changes timing, not health.
+const bossHP={breaker:24,warden:30,hunter:34,furnace:40,oracle:44,weaver:48,revenant:52,censor:56,proxy:60,echo:80};
 // One authored vanguard per combat room. On smaller difficulties the supporting
 // ranks are removed first; reinforcements never duplicate a stationary tower.
 const formations=[
@@ -72,6 +80,9 @@ export class Battle{
   this.player={x:0,z:this.long-3,y:0,h:heights.player,r:.35,vx:0,vz:0,vy:0,yaw:0,pitch:0,ground:true,jumps:2,hp:5,ammo:6,iframes:1,fire:0,reload:0,slash:0,slashCD:0,burst:0,dash:0,dashCD:0,step:0,combo:0};
   const n=index%8,s=Math.floor(index/8),boss=n===3?act.mid:n===7?act.boss:null;
   this.boss=boss;this.ready=boss?3.8:index===0?2.3:1.3;this.gate={x:0,z:-this.long+1.9};
+  this.skills=school[boss]||{};this.fx=[];
+  this.habits={shot:0,slice:0,dash:0,pulse:0,jump:0};
+  this.player.buff=0;this.player.charge=0;
   const spots=[[0,-4],[-5,-7],[5,-9],[-9,2],[9,0],[2,-11],[-4,-12],[8,-11],[-8,-11]];
   const count=boss?1:this.trains?0:Math.ceil((index===0?3:4+Math.floor((s+n)/2))*[.55,.78,1,1][diff]);
   const vanguard=formations[s][n];
@@ -80,7 +91,7 @@ export class Battle{
    const kind=boss||vanguard[i]||support[(index+i)%support.length];
    const [x,z]=spots[i],anchored=fixed(kind);
    const pos=anchored?this.free(index%3===0?-4:4,z,.82,heights[kind]*.63):this.free(x,z,.63);
-   const hp=boss?Math.ceil((n===3?21+s*3:30+s*5)*[.5,.72,1,1.12][diff]):durability[kind];
+   const hp=boss?Number((bossHP[kind]*[.5,2/3,1,1][diff]).toFixed(3)):durability[kind];
    this.foes.push({...pos,kind,y:kind==='drone'?1.2:0,h:heights[kind],boss:!!boss,phase:false,anchored,r:anchored?.62:boss?.57:.41,hp,max:hp,dir:Math.PI,cycle:0,side:i%2?1:-1,
     cool:.65+i*.41,action:null,hurt:0,stun:0,dead:0,speed:0,flash:0,dash:0,id:i,guard:kind==='shield'?2:0})
   }
@@ -91,6 +102,18 @@ export class Battle{
   }
   if(!this.trains){for(const side of [-1,1])this.heals.push({...this.free((this.wide-2)*side,side*7,.5),used:false})}
   this.total=count;this.scored=0;this.coupler={x:0,y:3,z:-9};this.boarded=false;
+  this.nextId=count;
+ }
+ get leader(){return this.boss&&this.foes[0]?.hp>0&&this.player.hp>0?this.foes[0]:null}
+ summon(kind,x,z){
+  if(!this.leader||!durability[kind]||fixed(kind))return;
+  const pos=this.free(x,z,.63),hp=durability[kind],id=this.nextId++;
+  if(around(pos,this.player)<2.1)return;
+  const e={...pos,kind,hp,max:hp,id,summoned:true,boss:false,phase:false,r:.41,y:kind==='drone'?1.2:0,
+   h:heights[kind],dir:Math.PI,cycle:0,side:id%2?1:-1,cool:1.15,action:null,hurt:0,stun:.4,
+   dead:0,speed:0,flash:.35,dash:0,guard:kind==='shield'?2:0};
+  this.foes.push(e);this.total++;this.emit('impact',{...pos,y:.65},0xc579ff);
+  return e
  }
  free(x,z,r,sight=0){
   let fallback;
@@ -107,6 +130,17 @@ export class Battle{
   }return fallback||{x:0,z:-this.long+2}
  }
  get eye(){const p=this.player;return{x:p.x,y:p.y+1.6,z:p.z}}
+ wall(){
+  const p=this.player;
+  if(p.ground||p.wallLock>0)return;
+  for(const box of this.boxes){
+   if(p.y>=box.h-.025||!within(p.x,p.z,box,p.r+.055))continue;
+   const dx=p.x-box.x,dz=p.z-box.z;
+   return Math.abs(dx)-box.w/2>Math.abs(dz)-box.d/2?
+    {x:Math.sign(dx),z:0}:{x:0,z:Math.sign(dz)}
+  }
+ }
+ visible(a,b){const d=rayTo(a,b);return blockRay(a,d,this.boxes,d.l)>=d.l-.001}
  move(p,dx,dz){
   if(p.anchored)return;
   const r=p.r;
@@ -122,9 +156,16 @@ export class Battle{
   }
  }
  hit(e,n){
-  if(e.hp<=0)return;e.hp=Math.max(0,e.hp-n);e.hurt=.17;e.stun=Math.max(e.stun,e.boss?.045:.21);
+  if(e.hp<=0||e.barrier>0)return;e.hp=Math.max(0,Math.round((e.hp-n)*1000)/1000);e.hurt=.17;e.stun=Math.max(e.stun,e.boss?.045:.21);
   this.emit('hit',{x:e.x,y:e.y+e.h*.65,z:e.z},e.hp===0?0xffbc56:0x81f7ff);
-  if(e.hp===0){e.action=null;e.salvo=null;e.speed=0;this.scored++;this.emit('kill',{x:e.x,y:e.y+e.h*.5,z:e.z},0xff6542)}
+  if(e.hp===0){
+   e.action=null;e.salvo=null;e.speed=0;this.scored++;this.emit('kill',{x:e.x,y:e.y+e.h*.5,z:e.z},0xff6542);
+   if(e.boss){
+    this.rounds=[];this.zones=[];this.fx=[];this.tipUntil=0;
+    for(const other of this.foes)if(other.summoned&&other.hp>0){other.hp=0;other.action=null;this.total--}
+   }
+   return
+  }
   else if(e.boss&&!e.phase&&e.hp<=e.max*.5){
    e.phase=true;
    if(e.kind==='proxy'){
@@ -135,33 +176,84 @@ export class Battle{
     this.emit('impact',{x:e.x,y:1.7,z:e.z},0x86ffc0)
    }
   }
+  if(e.boss)this.skills.onHit?.(this,e,n)
  }
  hurt(n,from){
   const p=this.player;if(p.iframes>0||p.dash>0||p.hp<=0||this.clear)return;
   p.hp=Math.max(0,p.hp-n);p.iframes=1.12;this.emit('hurt',from);
  }
  reload(){const p=this.player;if(p.ammo<6&&!p.reload&&!p.slash){p.reload=1.23;this.emit('reload')}}
+ block(e,method,info){
+  if(e.boss)return this.skills.intercept?.(this,e,method,info);
+  if(e.guard<=0)return false;
+  const {origin,point}=info;
+  if((e.x-origin.x)*Math.sin(e.dir)+(e.z-origin.z)*Math.cos(e.dir)<0)return false;
+  e.guard--;e.recover=e.guard?2.2:3.2;
+  this.emit('parry',point,e.guard?0xffcc51:0xff4221);
+  if(!e.guard){
+   e.action=null;e.cool=1.1;this.tip='방패 파괴  ·  3초간 정면 공격 가능';this.tipUntil=this.t+1.4
+  }
+  return e.guard>0
+ }
+ cancel(b){
+  if(b.zone)this.zones=this.zones.filter(z=>z!==b.zone);
+  this.emit('parry',b,0x89fff9)
+ }
+ burst(){
+  const p=this.player;this.habits.pulse++;p.burst=1.8;p.iframes=Math.max(.36,p.iframes);
+  let erased=0;
+  this.rounds=this.rounds.filter(b=>{
+   if(b.friendly||around(b,p)>9)return true;
+   this.cancel(b);erased++;return false
+  });
+  for(const e of this.foes)if(e.hp>0&&around(e,p)<5.5&&e.kind!=='hunter'&&!e.barrier){
+   e.stun=e.boss?.09:.45;this.hit(e,1)
+  }
+  const triple=this.index>=16&&!this.boss&&erased>=3;
+  if(erased){
+   p.buff=triple?5.2:4.5;
+   this.tip=triple?'삼중 소거  ·  반격탄 3발':'정밀 버스트  ·  발도 강화';this.tipUntil=this.t+1.45
+  }
+  if(triple){
+   p.iframes=Math.max(p.iframes,.58);
+   const targets=this.foes.filter(e=>e.hp>0).sort((a,b)=>around(a,p)-around(b,p));
+   for(let i=0;i<3&&targets.length;i++){
+    const e=targets[i%targets.length];
+    this.shoot(p,{source:{...this.eye,y:p.y+1.25+.16*i},goal:{...e,y:e.y+e.h*.55},count:1,
+     speed:30,color:0xaaffff,damage:1,form:'counter',friendly:true})
+   }
+  }
+  this.emit('burst',p,0x64fff5)
+ }
  action(id){
   const p=this.player;if(this.done||p.hp<=0)return;
   if(this.boss&&this.ready>0){if(id==='jump')this.ready=0;return}
-  if(id==='jump'&&p.jumps>0){p.vy=7.65;p.ground=false;p.jumps--;this.emit('jump')}
+  if(id==='jump'){
+   const edge=this.wall();
+   if(edge){
+    p.wallLock=.1;p.vx=edge.x*5.6;p.vz=edge.z*5.6;p.vy=7.4;p.jumps=1
+   }else if(p.jumps>0){p.vy=7.65;p.ground=false;p.jumps--}
+   else return;
+   this.habits.jump++;this.emit('jump')
+  }
   if(id==='dash'&&p.dashCD<=0){
    const l=norm(p.vx,p.vz);p.dx=l>.01?p.vx/l:-Math.sin(p.yaw);p.dz=l>.01?p.vz/l:-Math.cos(p.yaw);
-   p.dash=.18;p.dashCD=1.24;this.emit('dash')
+   p.dash=.18;p.dashCD=1.24;this.habits.dash++;this.emit('dash')
   }
   if(id==='reload')this.reload();
-  if(id==='pulse'&&p.burst<=0){
-   p.burst=5;p.iframes=Math.max(.36,p.iframes);this.rounds=this.rounds.filter(a=>around(a,p)>9);
-   for(const e of this.foes)if(e.hp>0&&around(e,p)<5.5){e.stun=.45;this.hit(e,1)}
-   this.emit('burst',p,0x64fff5)
-  }
+  if(id==='pulse'&&p.burst<=0)this.burst();
   if(id==='slice'&&p.slashCD<=0){
-   p.slash=.37;p.slashCD=.46;p.reload=0;this.emit('slash');
+   p.slash=.37;p.slashCD=.46;p.reload=0;this.habits.slice++;this.emit('slash');
+   p.combo=this.t<p.chainUntil?p.combo%3+1:1;p.chainUntil=this.t+.86;
    const eye=this.eye,d=look(p);
    for(const e of this.foes){
     const v=rayTo(eye,{x:e.x,y:e.y+e.h*.63,z:e.z});
     if(e.hp>0&&v.l<3.35+e.r&&(v.x*d.x+v.y*d.y+v.z*d.z>.235||v.l<1.2)&&blockRay(eye,v,this.boxes)>=v.l-.18){
-     e.guard=0;this.hit(e,4);if(!p.ground)p.jumps=Math.max(1,p.jumps)
+     const damage=4+(p.buff>0?1:0)+(p.combo===3?1:0);
+     if(this.block(e,'slice',{origin:eye,dir:d,point:point(eye,v,v.l),damage,enhanced:p.buff>0}))continue;
+     this.hit(e,damage);p.charge=Math.min(3,p.charge+(p.combo===3?.9:.58));
+     if(this.index>=24&&e.hp>0){e.burn=5;e.ember??=.48}
+     if(!p.ground)p.jumps=Math.max(1,p.jumps)
     }
    }
    if(this.trains&&this.boarded&&around(this.coupler,p)<2.8&&p.y>=1.9&&d.z<-.1){this.trains=false;this.emit('hit',this.coupler,0xffcc60)}
@@ -169,6 +261,7 @@ export class Battle{
   }
   if(id==='fire'&&!p.fire&&!p.reload&&!p.slash){
    if(!p.ammo){this.reload();return}p.fire=.39;p.ammo--;this.emit('fire');
+   const enhanced=p.charge>=3;this.habits.shot++;if(enhanced)p.charge=0;
    const a=this.eye,d=look(p);let best=blockRay(a,d,this.boxes,48),target=null,head=false;
    for(const e of this.foes)if(e.hp>0){
     const o={x:e.x-a.x,z:e.z-a.z},t=(o.x*d.x+o.z*d.z)/Math.max(.0001,d.x*d.x+d.z*d.z);
@@ -178,26 +271,21 @@ export class Battle{
      target=e;best=t;head=y>e.h*.79
     }
    }
-   if(target){
-    const e=target;
-    if(e.guard>0||e.action?.type==='guard'){
-     e.guard=Math.max(0,e.guard-1);this.emit('parry',point(a,d,best),0xf8ca4e);
-     if(e.kind==='hunter'){
-      // One return per mirrored stance. The shield then drops for a short opening.
-      this.shoot(e,{...e.action,count:1,speed:11,goal:a});e.action=null;e.cool=1.15;e.flash=.22;
-      this.tip='반사장 해제   ·   지금 반격하세요';this.tipUntil=this.t+1
-     }
-    }
-    else this.hit(e,(head?3:2)+(best<6?1:0))
-   }
-   this.emit('trace',point(a,d,best),0x92faff);p.pitch=clamp(p.pitch+.012,-1.23,1.23);
+   const impact=point(a,d,best),damage=(head?3:2)+(best<6?1:0)+(enhanced?2:0);
+   if(target&&!this.block(target,'shot',{origin:a,dir:d,point:impact,head,damage,enhanced}))this.hit(target,damage);
+   this.emit('trace',impact,enhanced?0xffbe55:0x92faff);p.pitch=clamp(p.pitch+.012,-1.23,1.23);
    if(!p.ground){p.vx-=d.x*3;p.vz-=d.z*3;p.vy-=d.y*3}
   }
  }
  parry(){
   const p=this.player,d=look(p);
+  const forward=b=>(b.x-p.x)*d.x+(b.z-p.z)*d.z>-.28;
+  this.zones=this.zones.filter(z=>!(z.gas&&z.active&&around(z,p)<z.r+2.6&&p.y<2.6&&
+   (around(z,p)<z.r||forward(z))&&this.visible(this.eye,{x:z.x,y:1,z:z.z})));
   this.rounds=this.rounds.filter(b=>{
-   if(around(b,p)<2.9&&Math.abs(b.y-p.y-1.25)<1.65&&(b.x-p.x)*d.x+(b.z-p.z)*d.z>-.28){this.emit('parry',b,0x89fff9);return false}return true
+   if(!b.friendly&&!b.unparryable&&around(b,p)<2.9&&Math.abs(b.y-p.y-1.25)<1.65&&forward(b)){
+    this.cancel(b);p.charge=Math.min(3,p.charge+(b.form==='shield'?.8:.34));return false
+   }return true
   })
  }
  // Grid field around tall cover keeps guards from running indefinitely into a crate.
@@ -225,6 +313,7 @@ export class Battle{
  }
  prepare(e,dist){
   const a=chooseAttack(e.kind,e.cycle++,e.phase,dist),p=this.player;
+  if(e.boss)this.skills.prepare?.(this,e,a,dist);
   a.windup*=this.diff===0?1.32:this.diff===3?.86:1;a.left=a.windup;
   a.goal={x:p.x,y:p.y+1.05,z:p.z};a.origin={x:e.x,y:e.y+e.h*.68,z:e.z};
   a.dir=rayTo(a.origin,a.goal);a.end=point(a.origin,a.dir,blockRay(a.origin,a.dir,this.boxes,Math.min(55,a.dir.l+4)));
@@ -241,10 +330,14 @@ export class Battle{
    this.zones.push({x,z,r:1.65,life:a.windup+i*.15,gas:a.type==='gas',active:false,color:a.color,owner:e})
   }
   e.action=a;
+  if(e.kind==='mortar'||e.kind==='mortarTurret')lob.launch(this,e,a);
+  if(a.type==='beam'&&e.boss)this.emit('charge',a.origin,a.color);
+  if(e.boss)this.skills.begin?.(this,e,a)
  }
  release(e){
   const p=this.player,a=e.action;e.action=null;e.cool=a.cooldown*(this.diff===0?1.32:this.diff===3?.77:1);
   e.flash=.22;this.emit('enemy',a.origin,a.color);
+  if(e.boss&&this.skills.release?.(this,e,a))return;
   if(a.type==='meteor'||a.type==='gas')return;
   if(a.type==='dash'){
    const n=norm(a.goal.x-e.x,a.goal.z-e.z);e.dx=(a.goal.x-e.x)/n;e.dz=(a.goal.z-e.z)/n;
@@ -264,12 +357,16 @@ export class Battle{
   }else this.shoot(e,a)
  }
  shoot(e,a){
-  const origin={x:e.x,y:e.y+e.h*.66,z:e.z},v=rayTo(origin,a.goal),speed=a.speed*[.73,.88,1,1.12][this.diff];
-  for(let i=0;i<a.count;i++){
-   const angle=a.type==='ring'?i/a.count*TAU:a.count===1?0:(i/(a.count-1)-.5)*a.spread;
+  const origin=a.source||{x:e.x,y:e.y+e.h*.66,z:e.z},v=rayTo(origin,a.goal||this.eye);
+  const speed=(a.speed??10)*(a.friendly?1:[.73,.88,1,1.12][this.diff]),count=a.count??1;
+  for(let i=0;i<count;i++){
+   const angle=a.type==='ring'?i/count*TAU:count===1?0:(i/(count-1)-.5)*(a.spread||0);
    const vx=v.x*Math.cos(angle)-v.z*Math.sin(angle),vz=v.z*Math.cos(angle)+v.x*Math.sin(angle);
    const lane=e.kind==='turret'?(i-(a.count-1)/2)*.79:0;
-   this.rounds.push({x:origin.x+lane*v.z,y:origin.y,z:origin.z-lane*v.x,vx:vx*speed,vz:vz*speed,vy:v.y*speed,color:a.color,life:5,damage:a.damage})
+   const orb=e.kind==='turret';
+   this.rounds.push({x:origin.x+lane*v.z,y:origin.y,z:origin.z-lane*v.x,vx:vx*speed,vz:vz*speed,vy:v.y*speed,
+    color:a.color??0xff8866,life:a.life??5,damage:a.damage??1,form:orb?'orbit':a.form,phase:i*.66,
+    pierce:orb||!!a.pierce,unparryable:!!a.unparryable,friendly:!!a.friendly})
   }
  }
  enemy(e,dt){
@@ -279,7 +376,14 @@ export class Battle{
   const dx=p.x-e.x,dz=p.z-e.z,dist=norm(dx,dz);
   if(!e.dash)e.dir=Math.atan2(-dx,-dz);
   if(this.ready>0)return;
+  if(e.recover>0&&(e.recover-=dt)<=0)e.guard=2;
+  if(e.burn>0&&(e.ember-=dt)<=0){
+   e.ember+=.48;e.burn--;this.hit(e,e.boss?.21:.3);
+   if(e.hp<=0)return
+  }
+  if(e.boss)this.skills.tick?.(this,e,dt);
   if(e.stun>0){e.stun-=dt;return}
+  if(e.barrage)return;
   if(e.salvo){
    const a=e.salvo;
    if((a.left-=dt)<=0){
@@ -298,7 +402,7 @@ export class Battle{
   const o={x:e.x,y:e.y+e.h*.63,z:e.z},v=rayTo(o,this.eye),blocked=blockRay(o,v,this.boxes,v.l,.06)<v.l;
   if(e.anchored){
    // The fixed unit can turn but cannot walk away from its base, even if crowded.
-   if((e.cool-=dt)<=0&&!blocked&&dist<25)this.prepare(e,dist);
+   if((e.cool-=dt)<=0&&(!blocked||e.kind==='turret')&&dist<25)this.prepare(e,dist);
    return
   }
   const close=e.kind==='rusher'||e.kind==='revenant'||e.kind==='echo'||(e.kind==='proxy'&&e.phase);
@@ -317,7 +421,8 @@ export class Battle{
  step(dt,input){
   if(this.done||this.player.hp<=0)return;
   this.t+=dt;const p=this.player;this.ready=Math.max(0,this.ready-dt);
-  for(const k of ['fire','slash','slashCD','burst','dash','dashCD','iframes','step'])p[k]=Math.max(0,p[k]-dt);
+  this.fx=this.fx.filter(f=>(f.life-=dt)>0);
+  for(const k of ['fire','slash','slashCD','burst','dash','dashCD','iframes','step','buff'])p[k]=Math.max(0,p[k]-dt);
   if(p.reload){p.reload=Math.max(0,p.reload-dt);if(!p.reload)p.ammo=6}
   if(input.fire)this.action('fire');if(input.slice)this.action('slice');
   if(!p.ammo&&!p.fire&&!p.reload&&!p.slash)this.reload();
@@ -329,16 +434,23 @@ export class Battle{
    this.coupler.x=this.boxes[2].x;
   }
   if(!(this.boss&&this.ready>0)){
-   const f=input.forward||0,s=input.right||0,n=Math.max(1,Math.hypot(f,s)),x=(Math.cos(p.yaw)*s-Math.sin(p.yaw)*f)/n,z=(-Math.cos(p.yaw)*f-Math.sin(p.yaw)*s)/n;
-   const k=1-Math.exp(-(p.ground?18:6)*dt);p.vx+=(x*6.5-p.vx)*k;p.vz+=(z*6.5-p.vz)*k;
+   const boss=this.leader;
+   p.chilled=!!(p.ground&&p.y<.1&&(boss?.icefield||boss?.snow?.some(o=>around(p,o)<o.r)));
+   const speed=6.5*(p.chilled?.58:1)*(p.buff?1.22:1);
+   const f=input.forward||0,s=(input.right||0)*(boss?.reversed?-1:1),n=Math.max(1,Math.hypot(f,s)),x=(Math.cos(p.yaw)*s-Math.sin(p.yaw)*f)/n,z=(-Math.cos(p.yaw)*f-Math.sin(p.yaw)*s)/n;
+   p.wallLock=Math.max(0,(p.wallLock||0)-dt);
+   const k=p.wallLock?0:1-Math.exp(-(p.ground?18:6)*dt);p.vx+=(x*speed-p.vx)*k;p.vz+=(z*speed-p.vz)*k;
    this.move(p,(p.dash?p.dx*23:p.vx)*dt,(p.dash?p.dz*23:p.vz)*dt);
-   const old=p.y;p.vy-=18*dt;p.y+=p.vy*dt;let floor=0;
+   const old=p.y,wall=this.wall();p.vy-=18*dt;
+   if(wall&&x*wall.x+z*wall.z<-.42)p.vy=Math.max(p.vy,f>.6?1.85:-1.6);
+   p.y+=p.vy*dt;let floor=0;
    for(const b of this.boxes)if(within(p.x,p.z,b,p.r-.005)&&old>=b.h-.025)floor=Math.max(floor,b.h);
    p.ground=p.y<=floor&&p.vy<=0;
    if(p.ground){p.y=floor;p.vy=0;p.jumps=2;if(!p.step&&Math.hypot(p.vx,p.vz)>1){this.emit('step');p.step=.31}}
    if(p.slash>.06)this.parry()
   }
   if(!this.clear&&!this.trains&&(!this.way||this.t>this.navTime)){this.path();this.navTime=this.t+.45}
+  if(this.boss==='censor')this.foes=this.foes.filter(e=>!e.summoned||e.dead<1);
   for(const e of this.foes){
    this.enemy(e,dt);if(e.hp<=0||e.anchored)continue;
    for(const b of [p,...this.foes]){
@@ -348,12 +460,36 @@ export class Battle{
    }
   }
   this.rounds=this.rounds.filter(b=>{
+   if(b.form==='shell')lob.step(this,b,dt);
+   else this.skills.stepShot?.(this,b,dt);
+   if(b.form==='orbit'){
+    const prev=b.phase;b.phase+=dt*5.5;
+    const offset=(Math.cos(b.phase)-Math.cos(prev))*.24/norm(b.vx,b.vz);
+    b.x+=b.vz*offset;b.z-=b.vx*offset;b.y+=.21*(Math.sin(b.phase)-Math.sin(prev))
+   }
    b.life-=dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.z+=b.vz*dt;
-   if(b.life<=0||b.y<0||Math.abs(b.x)>this.wide||Math.abs(b.z)>this.long||this.boxes.some(o=>o.h>=b.y&&within(b.x,b.z,o,.075)))return false;
-   if(around(p,b)<.48&&b.y>p.y-.08&&b.y<p.y+p.h+.12){this.hurt(b.damage,b);return false}return true
+   if(!b.pierce&&this.boxes.some(o=>o.h>=b.y&&within(b.x,b.z,o,.075))){
+    if(b.zone)this.cancel(b);return false
+   }
+   if(b.life<=0||b.y<0||Math.abs(b.x)>this.wide||Math.abs(b.z)>this.long)return false;
+   if(b.form==='flask')return true;
+   if(b.friendly){
+    const target=this.foes.find(e=>e.hp>0&&!e.boss&&around(b,e)<e.r+.19&&b.y>e.y-.1&&b.y<e.y+e.h+.1);
+    if(target)this.hit(target,b.damage);return !target
+   }
+   if(around(p,b)<.48&&b.y>p.y-.08&&b.y<p.y+p.h+.12){
+    if(b.zone)this.zones=this.zones.filter(z=>z!==b.zone);
+    this.hurt(b.damage,b);return false
+   }return true
   });
   this.zones=this.zones.filter(z=>{
    if(!z.active&&z.owner.hp<=0)return false;
+   if(z.gas&&!z.active&&!z.inFlight)return true;
+   if(!z.active&&!z.gas&&!z.shell){
+    const last=z.y??8;
+    z.y=Math.min(8,.2+Math.max(0,z.life-dt)*9);
+    if(z.y<8&&around(z,p)<.65&&last>=p.y-.05&&z.y<=p.y+p.h+.12)this.hurt(1,z);
+   }
    if((z.life-=dt)<=0&&!z.active){z.active=true;z.life=z.gas?3:.27;this.emit('impact',{x:z.x,y:.3,z:z.z},z.color)}
    if(z.active&&around(z,p)<z.r&&p.y<(z.gas?1.7:1.1))this.hurt(1,z);return z.life>0
   });

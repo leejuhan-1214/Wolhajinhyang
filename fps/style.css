@@ -39,3 +39,4 @@ nav button{padding:.64em 1em;justify-content:flex-start;gap:.95em;font-size:clam
 #blueprint header{padding-left:1.1em;justify-content:space-between}
 #blueprint footer{padding:.56em 0;color:#c3d5de;justify-content:space-around}
 #viewer #sheet{font-size:clamp(12px,1.65vh,19px);color:#a3fff6;border-bottom:1px solid #83eee96b;padding:.45em 0;margin-top:min(1.1em,2vh)}
+body.upended #world,body.upended #fx{transform:rotate(180deg)}

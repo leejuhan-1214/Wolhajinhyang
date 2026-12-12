@@ -1,7 +1,7 @@
-import {buildRenderer} from './renderer.js?v=cast3';
-import {Battle,modes,clamp} from './battle.js?v=cast3';
+import {buildRenderer} from './renderer.js?v=skills4';
+import {Battle,modes,clamp} from './battle.js?v=skills4';
 import {stages,roster,briefing,ending} from './campaign.js?v=cast3';
-import {audio} from './sound.js';
+import {audio} from './sound.js?v=skills4';
 import {atlasURL} from './cast.js?v=cast3';
 const $=id=>document.getElementById(id),show=(id,b)=>$(id).hidden=!b;
 const canvas=$('world'),mobile=matchMedia('(pointer:coarse)').matches;
@@ -23,6 +23,7 @@ function resetInput(){
  keys.clear();pointers.clear();buttons.clear();input.fire=input.slice=false;stick.x=stick.y=0;stick.id=-1;$('stick').firstElementChild.style.transform='none'
 }
 function switchTo(mode){
+ document.body.classList.toggle('upended',mode==='play'&&!!sim?.leader?.inverted);
  screen=mode;resetInput();show('title',mode==='title');show('tools',mode==='title'||mode==='viewer');show('viewer',mode==='viewer');
  show('dialog',!['title','play','viewer'].includes(mode));show('combat',mode==='play');
  show('shade',mode==='title'||mode==='viewer');document.body.dataset.scene=mode;
@@ -48,7 +49,7 @@ function newCampaign(){
  btn('actions','작전 투입　→',()=>enter(0),'hot');btn('actions','취소',()=>switchTo('title'))
 }
 function settings(inPlay){
- dialog('settings','CONFIGURATION','설정 및 조작법',actionText()+(mobile?'\n가로 화면 권장 · 사격 길게 누르기 · 점프 두 번':'\nJ 발도 · F 사격 · 방향키로도 시점 회전 가능'));
+ dialog('settings','CONFIGURATION','설정 및 조작법',actionText()+(mobile?'\n가로 화면 권장 · 사격 길게 누르기 · 점프 두 번':'\nJ 발도 · F 사격 · 방향키로도 시점 회전 가능')+'\n엄폐물에 붙어 전진하면 벽타기 · 점프로 벽차기\n발도로 탄을 쳐내거나 적을 맞혀 강화탄을 충전하세요.');
  for(const [key,text,lo,hi] of [['gain','시점 감도',.25,2.5],['bgm','배경음',0,1],['fx','효과음',0,1],['quality','렌더 해상도',.5,1.25],['swap','좌우 공격 버튼 바꾸기'],['invert','위아래 시점 반전']]){
   if(mobile&&key==='swap')continue;
   const l=document.createElement('label'),b=document.createElement('input');l.textContent=text;
@@ -78,22 +79,27 @@ function requestMouse(){
 }
 function unlock(){switchTo('play');canvas.focus({preventScroll:true});requestMouse()}
 function signal(name,at,tint,end){
- if(!['beam','trace','impact'].includes(name))audio.play(name==='heal'?'select':name);
+ if(!['trace','impact'].includes(name))audio.play(name==='heal'?'select':name);
  renderer.flash(name,at,tint,end);
  if(name==='clear')tell('봉쇄 해제  ·  청록색 관문으로 이동',4);
  if(name==='heal')tell('기체 수복  +1',1.4);
- if(name==='parry')tell('방어 접촉',.45)
+ if(name==='parry'&&!(sim.tipUntil>sim.t))tell('방어 접촉',.45)
 }
 function enter(i){
+ // Carry a snapshot only from a completed room. Retries discard the failed run.
+ const history=i===0?null:sim?.done&&i===index+1?sim.habits:save?.index===i?save.habits:null;
  index=i;const act=current();
  sim=new Battle(index,act,diff,signal);story=briefing(index);shown=-1;
+ for(const key of Object.keys(sim.habits))if(Number.isSafeInteger(history?.[key]))sim.habits[key]=Math.max(0,history[key]);
  const active=sim;active.pending=true;renderer.play(active).then(()=>{active.pending=false});
- save={index,diff};const saved=write(SAVE,save);
+ save={index,diff,habits:{...sim.habits}};const saved=write(SAVE,save);
  $('room').textContent=label(i)+'　/　'+act.rooms[i%8];show('boss',!!sim.boss);
  if(sim.boss){$('bossname').textContent=who(sim.boss).name;sim.ready=Math.min(13,story.length*3.7)}
  audio.music(sim.boss?who(sim.boss).music:act.music);
  if(index===0)tell(mobile?'가로 화면 권장  ·  오른쪽을 밀어 조준':'WASD 이동　·　'+(opt.swap?'우클릭 사격　·　좌클릭 발도':'좌클릭 사격　·　우클릭 발도'),5);
  if(!saved)tell('이 브라우저에서 자동 저장을 사용할 수 없습니다.',5);
+ else if(i===16)tell('삼중 소거  ·  일반전에서 버스트로 탄환 3개를 지우면 자동 반격',6);
+ else if(i===24)tell('화염검  ·  발도 적중 시 2.4초 동안 추가 피해',6);
  unlock();hud()
 }
 function pause(){
@@ -186,11 +192,20 @@ function hud(){
  const p=sim.player,stage=current(),n=sim.total-sim.scored;
  const text=(node,str)=>{if(node.textContent!==str)node.textContent=str};
  text($('order'),sim.clear?'다음 관문으로 이동':sim.trains?sim.boarded?'앞칸의 노란 연결기를 발도로 절단':'이중점프로 화물칸 탑승':sim.boss?'야간 기록 회수':'잔여 경비기  '+n+' / '+sim.total);
- if(sim.boss==='proxy'&&sim.foes[0].phase)text($('bossname'),who('mutant').name);
+ const leader=sim.leader;
+ document.body.classList.toggle('upended',!!leader?.inverted);
+ if(leader?.inverted)text($('order'),'육화  /  좌우 반전 + 시야 역전');
+ else if(leader?.reversed)text($('order'),'육화  /  좌우 이동 반전');
+ else if(p.chilled&&leader)text($('order'),'눈밭  /  이동 감속');
+ else if(leader?.barrier>0)text($('order'),'공허 장막  /  공격 무효');
+ else if(leader?.action)text($('order'),leader.action.text);
+ if(sim.boss==='proxy'&&sim.foes[0].phase&&!sim.foes[0].injecting)text($('bossname'),who('mutant').name);
  if(sim.boss)$('bossbar').style.width=100*sim.foes[0].hp/sim.foes[0].max+'%';
  for(let i=0;i<5;i++)$('health').children[i].classList.toggle('on',i<p.hp);
  text($('dash'),'회피 '+(p.dashCD>0?p.dashCD.toFixed(1):'준비'));text($('burst'),'버스트 '+(p.burst>0?p.burst.toFixed(1):'준비'));
- text($('ammo').firstElementChild,String(p.ammo).padStart(2,'0'));text($('reload'),p.reload?'장전 중':'M-12  /  산탄');
+ text($('ammo').firstElementChild,String(p.ammo).padStart(2,'0'));
+ const sword=(index>=24?'화염검':'발도')+(p.buff?' ↑':'');
+ text($('reload'),p.reload?'장전 중':sword+'  /  '+(p.charge>=3?'강화탄 준비':'강화탄 '+Math.floor(p.charge/3*100)+'%'));
  const k=Math.floor(sim.t/3.7);
  if(shown!==k&&story[k]){text($('caption').firstElementChild,story[k].speaker);text($('caption').lastElementChild,story[k].text);shown=k}
  show('caption',!sim.skip&&!sim.clear&&!!story[k]&&(!sim.boss||sim.ready>0));
