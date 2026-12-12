@@ -1,12 +1,13 @@
 import * as T from './vendor/three.module.js';
-import {makeSky,makeStage,glow} from './scenery.js';
+import {makeSky,makeStage,glow} from './scenery.js?v=cast3';
+import {mount,loadCast} from './cast.js?v=cast3';
 import {createOperative} from './operative.js';
 import {createHostile} from './hostiles.js';
-import {createViewmodel} from './viewmodel.js';
-import {clamp,blockRay,look} from './battle.js';
-import {stages,roster} from './campaign.js';
+import {createViewmodel} from './viewmodel.js?v=cast3';
+import {clamp,blockRay,look} from './battle.js?v=cast3';
+import {stages} from './campaign.js?v=cast3';
 const PI=Math.PI,vec=(...v)=>new T.Vector3(...v);
-const modelFor=k=>k==='echo'||k==='player'?createOperative(k==='echo'):createHostile(k);
+const modelFor=k=>mount(k,()=>k==='echo'||k==='player'?createOperative(k==='echo'):createHostile(k));
 const actorHeight=(k,m)=>k==='player'||k==='echo'?1.88:m.height||2.5;
 const box=new T.BoxGeometry(),ball=new T.IcosahedronGeometry(1,1),loop=new T.RingGeometry(.93,1,48),disk=new T.CircleGeometry(1,32);
 const lit=new Map();
@@ -57,13 +58,16 @@ export function buildRenderer(quality=1){
  function select(kind){
   featured?.dispose();featureShadow?.removeFromParent();
   featured=modelFor(kind);photoH=actorHeight(kind,featured);featureShadow=shadow(photoH*.68);
-  scene.add(featured.root,featureShadow)
+  scene.add(featured.root,featureShadow);
+  return featured.ready
  }
  function lobby(){
   clean();stage=makeStage(0,0,stages[0],[],9,5,true);scene.add(stage.root);select('player');
-  scene.fog.color.setHex(0x173448);scene.fog.density=.04;lights.rim.color.setHex(0x86ebff)
+  scene.fog.color.setHex(0x173448);scene.fog.density=.04;lights.rim.color.setHex(0x86ebff);
+  return featured.ready
  }
  function portrait(dt,v){
+  clock+=dt;
   const small=A<1,view=v.viewer;
   const z=3.5,scale=(small?(view?.59:.64):view?.75:.83)*v.zoom;
   cam.fov=36;cam.position.set(0,1.09,z);cam.rotation.set(view?-.087:-.049,0,0);
@@ -86,13 +90,16 @@ export function buildRenderer(quality=1){
   stage=makeStage(world.index,world.index%8,world.act,world.boxes,world.wide,world.long);scene.add(stage.root);
   for(const e of world.foes){
    const rig=modelFor(e.kind),shade=shadow(e.boss?1.48:1);scene.add(rig.root,shade);
-   rigs.push({e,rig,shadow:shade})
+   rigs.push({e,rig,shadow:shade,kind:e.kind})
   }
   for(const health of world.heals){
    const g=new T.Group();scene.add(g);aids.push(g);
    for(const s of [0,1]){const mesh=new T.Mesh(box,basic(0x74ffc1));mesh.scale.set(.125,.49,.12);mesh.rotation.z=s*PI/2;g.add(mesh)}
    g.add(glow(0x3affbc,1.4,1.4,.35));g.position.set(health.x,1,health.z)
   }
+  const pending=rigs.map(r=>r.rig.ready);
+  if(world.boss==='proxy')pending.push(loadCast('mutant').catch(()=>{}));
+  return Promise.all(pending)
  }
  function primitive(name,g,mat){
   if(!pools.has(name))pools.set(name,{i:0,items:[]});
@@ -133,15 +140,20 @@ export function buildRenderer(quality=1){
   if(s.trains){
    const m=primitive('coupler',box,basic(0xffc743));m.position.copy(s.coupler);m.scale.set(.34,1.3,.34);circle(m.position.x,2.33,m.position.z,.8,0xffc743)
   }
-  for(const {e,rig,shadow:sh} of rigs){
+  for(const slot of rigs){
+   const {e,shadow:sh}=slot;
+   if(e.kind==='proxy'&&e.phase&&slot.kind!=='mutant'){
+    slot.rig.dispose();slot.kind='mutant';slot.rig=modelFor('mutant');scene.add(slot.rig.root)
+   }
+   const rig=slot.rig;
    rig.root.visible=sh.visible=e.dead<1;if(!rig.root.visible)continue;
    rig.root.position.set(e.x,e.y,e.z);rig.root.rotation.y=e.dir;sh.position.set(e.x,.005,e.z);
-   rig.update(dt,{time:t+e.id*.6,speed:e.speed,shoot:Math.min(1,e.flash*5),slash:e.dash>0?.49:e.action?.type==='dash'?.36*(1-e.action.left/e.action.windup):0,hurt:e.hurt/.17,dead:e.dead,aim:Math.atan2(p.y+1.3-e.h*.7,Math.hypot(p.x-e.x,p.z-e.z)),strafe:e.side,phase:+(e.hp<e.max*.5)});
+   rig.update(dt,{time:t+e.id*.6,speed:e.speed,shoot:Math.min(1,e.flash*5),slash:e.dash>0?.49:e.action?.type==='dash'?.36*(1-e.action.left/e.action.windup):0,hurt:e.hurt/.17,dead:e.dead,aim:Math.atan2(p.y+1.3-e.y-e.h*.7,Math.hypot(p.x-e.x,p.z-e.z)),strafe:e.side,phase:+e.phase,windup:e.action?1-e.action.left/e.action.windup:0});
    if(e.action){
     const a=e.action,progress=1-a.left/a.windup;
     circle(e.x,.035,e.z,e.r+.15+.38*progress,a.type==='guard'?0x6bffff:a.color);
     if(a.type==='beam'||a.type==='dash')beam(a.origin,a.end,a.color,.02+progress*.035,.68);
-    const m=primitive('glint',ball,basic(a.color));m.position.set(e.x-Math.sin(e.dir)*.4,e.h*.65,e.z-Math.cos(e.dir)*.4);m.scale.setScalar(.04+progress*.19)
+    const m=primitive('glint',ball,basic(a.color));m.position.set(e.x-Math.sin(e.dir)*.4,e.y+e.h*.65,e.z-Math.cos(e.dir)*.4);m.scale.setScalar(.04+progress*.19)
    }
   }
   for(const a of s.rounds){
@@ -199,7 +211,7 @@ export function buildRenderer(quality=1){
     if(obj.action){c.font='bold 13px sans-serif';c.fillText(obj.boss?obj.action.text:'!',0,-8)}}
    c.restore()
   };
-  for(const e of s.foes)if(e.hp>0)drawTarget(e,e.h+.22,false);
+  for(const e of s.foes)if(e.hp>0)drawTarget(e,e.y+e.h+.22,false);
   if(s.clear||s.trains)drawTarget(s.clear?s.gate:s.coupler,s.clear?2.25:4,true);
  }
  return {resize,lobby,select,portrait,play,renderCombat,flash}

@@ -1,7 +1,8 @@
-import {buildRenderer} from './renderer.js';
-import {Battle,modes,clamp} from './battle.js';
-import {stages,roster,briefing,ending} from './campaign.js';
+import {buildRenderer} from './renderer.js?v=cast3';
+import {Battle,modes,clamp} from './battle.js?v=cast3';
+import {stages,roster,briefing,ending} from './campaign.js?v=cast3';
 import {audio} from './sound.js';
+import {atlasURL} from './cast.js?v=cast3';
 const $=id=>document.getElementById(id),show=(id,b)=>$(id).hidden=!b;
 const canvas=$('world'),mobile=matchMedia('(pointer:coarse)').matches;
 const SAVE='moonlit-fps-checkpoint-1',PREF='moonlit-fps-settings-1';
@@ -10,7 +11,7 @@ const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}ca
 let opt={gain:1,fx:.66,bgm:.52,muted:false,invert:false,swap:false,quality:mobile?.79:1,...read(PREF)};
 let screen='title',save=read(SAVE),sim=null,story=[],index=0,diff=1,shown=-1,renderer;
 if(save&&(!Number.isInteger(save.index)||save.index<0||save.index>39||!modes[save.diff]))save=null;
-let view={viewer:false,turn:2.77,mx:0,pose:'idle',zoom:1},unit=0;
+let view={viewer:false,turn:3.08,mx:0,pose:'idle',zoom:1},unit=0;
 const keys=new Set(),input={right:0,forward:0,fire:false,slice:false},stick={x:0,y:0,id:-1};
 const buttons=new Map(),pointers=new Map();
 const current=()=>stages[Math.floor(index/8)],who=k=>roster.find(x=>x.kind===k);
@@ -29,9 +30,9 @@ function switchTo(mode){
  prefs()
 }
 function menu(){
- sim=null;view={viewer:false,turn:2.77,mx:0,pose:'idle',zoom:1};renderer.lobby();
+ sim=null;view={viewer:false,turn:3.08,mx:0,pose:'idle',zoom:1};const loading=renderer.lobby();
  show('continue',!!save);if(save)$('continue').textContent=(save.won?'최종전 재도전':'이어하기')+'  ·  '+label(save.index);
- switchTo('title');audio.music(12)
+ switchTo('title');audio.music(12);return loading
 }
 function btn(parent,text,click,cls=''){
  const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls;b.onclick=click;$(parent).append(b);return b
@@ -59,10 +60,18 @@ function settings(inPlay){
 }
 function gallery(change=0){
  unit=(unit+change+roster.length)%roster.length;
- view={...view,turn:2.77,zoom:1,viewer:true};const r=roster[unit];renderer.select(r.kind);
+ view={...view,turn:innerWidth>innerHeight?2.78:3.14,zoom:1,viewer:true};const r=roster[unit];renderer.select(r.kind);
  $('unitCode').textContent=r.role;$('unitName').textContent=r.name;$('lore').textContent=r.bio;
  $('count').textContent=String(unit+1).padStart(2,'0')+'  /  '+roster.length;switchTo('viewer')
 }
+$('sheet').onclick=()=>{
+ const r=roster[unit];
+ $('plateName').textContent=r.name+'　/　'+r.role;
+ $('plateArt').src=atlasURL(r.kind);
+ $('plateArt').alt=r.name+' 정면, 측면, 후면 원화';
+ $('blueprint').showModal();
+};
+$('plateClose').onclick=()=>$('blueprint').close();
 function requestMouse(){
  if(mobile||!canvas.requestPointerLock||document.pointerLockElement===canvas)return;
  try{canvas.requestPointerLock()?.catch(()=>{})}catch{}
@@ -78,7 +87,7 @@ function signal(name,at,tint,end){
 function enter(i){
  index=i;const act=current();
  sim=new Battle(index,act,diff,signal);story=briefing(index);shown=-1;
- renderer.play(sim);
+ const active=sim;active.pending=true;renderer.play(active).then(()=>{active.pending=false});
  save={index,diff};const saved=write(SAVE,save);
  $('room').textContent=label(i)+'　/　'+act.rooms[i%8];show('boss',!!sim.boss);
  if(sim.boss){$('bossname').textContent=who(sim.boss).name;sim.ready=Math.min(13,story.length*3.7)}
@@ -120,6 +129,7 @@ function action(a){
  sim.action(a)
 }
 window.addEventListener('keydown',e=>{
+ if($('blueprint').open)return;
  if(e.repeat)return;
  if(e.code==='Escape'){
   if(screen==='play')pause();else if(screen==='pause')unlock();else if(screen==='settings'){if(sim)pause();else switchTo('title')}else if(screen==='viewer')menu();else if(screen==='setup')switchTo('title');return
@@ -176,6 +186,7 @@ function hud(){
  const p=sim.player,stage=current(),n=sim.total-sim.scored;
  const text=(node,str)=>{if(node.textContent!==str)node.textContent=str};
  text($('order'),sim.clear?'다음 관문으로 이동':sim.trains?sim.boarded?'앞칸의 노란 연결기를 발도로 절단':'이중점프로 화물칸 탑승':sim.boss?'야간 기록 회수':'잔여 경비기  '+n+' / '+sim.total);
+ if(sim.boss==='proxy'&&sim.foes[0].phase)text($('bossname'),who('mutant').name);
  if(sim.boss)$('bossbar').style.width=100*sim.foes[0].hp/sim.foes[0].max+'%';
  for(let i=0;i<5;i++)$('health').children[i].classList.toggle('on',i<p.hp);
  text($('dash'),'회피 '+(p.dashCD>0?p.dashCD.toFixed(1):'준비'));text($('burst'),'버스트 '+(p.burst>0?p.burst.toFixed(1):'준비'));
@@ -190,6 +201,7 @@ let last=performance.now(),hudTime=0;
 function draw(now){
  const dt=Math.min(.085,Math.max(0,(now-last)/1000));last=now;
  if(screen==='play'){
+  if(sim.pending){requestAnimationFrame(draw);return}
   const key=k=>+keys.has(k);
   input.right=key('KeyD')-key('KeyA')+stick.x;input.forward=key('KeyW')-key('KeyS')-stick.y;
   input.fire=keys.has('KeyF')||[...buttons.values()].includes('fire');input.slice=keys.has('KeyJ')||[...buttons.values()].includes('slice');
@@ -198,11 +210,11 @@ function draw(now){
   renderer.renderCombat(dt);
   if(now>hudTime){hud();hudTime=now+55}
   if(sim.player.hp<=0)fallen();else if(sim.done)finished()
- }else if(!sim)renderer.portrait(dt,view);
+ }else if(!sim&&!$('blueprint').open)renderer.portrait(dt,view);
  requestAnimationFrame(draw)
 }
 try{
  for(let i=0;i<5;i++)$('health').append(document.createElement('i'));
- renderer=buildRenderer(opt.quality);menu();renderer.portrait(0,view);
+ renderer=buildRenderer(opt.quality);await menu();renderer.portrait(0,view);
  show('load',false);requestAnimationFrame(draw)
 }catch(e){console.error(e);$('status').textContent='3D 초기화 실패 · '+e.message;$('load').querySelector('a').hidden=false}

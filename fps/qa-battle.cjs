@@ -3,13 +3,13 @@ const assert = require('node:assert/strict');
 (async () => {
   globalThis.window = globalThis;
   await import('../story-data.js');
-  const {Battle, blockRay, look, modes} = await import('./battle.js');
+  const {Battle, blockRay, look, modes, heights} = await import('./battle.js');
   const {stages, briefing, roster} = await import('./campaign.js');
   const dt=1/60, room=(i,d=1,emit)=>new Battle(i, stages[Math.floor(i/8)],d,emit);
   const advance=(b,n=1,keys={})=>{for(let k=0;k<n;k++)b.step(dt,keys);};
   const bullet=(p,dz=0)=>({x:p.x,y:p.y+1,z:p.z+dz,vx:0,vy:0,vz:0,damage:1,life:2});
   function visible(b,e) {
-    const a=b.eye, x=e.x-a.x, y=e.h*.77-a.y, z=e.z-a.z, length=Math.hypot(x,y,z);
+    const a=b.eye, x=e.x-a.x, y=e.y+e.h*.77-a.y, z=e.z-a.z, length=Math.hypot(x,y,z);
     return -z>length*.8 && blockRay(a,{x:x/length,y:y/length,z:z/length},b.boxes,length)>=length;
   }
   function walk(b,x,z) {
@@ -36,6 +36,9 @@ const assert = require('node:assert/strict');
   }
   const allKinds=new Set(roster.map(r=>r.kind)), seen=new Set();
   assert.equal(stages.length,5);assert.equal(modes.length,4);
+  assert.equal(roster.length,22);assert.equal(allKinds.size,22);
+  assert.deepEqual(new Set(Object.keys(heights)),allKinds);
+  const deployed=modes.map(()=>new Set(['player']));
   for(let i=0;i<40;i++) {
     assert(briefing(i).some(line=>line.text&&line.speaker),'missing room transmission '+i);
     for(let d=0;d<4;d++) {
@@ -43,9 +46,20 @@ const assert = require('node:assert/strict');
       if(i===9){assert(b.trains&&b.foes.length===0);continue;}
       assert(b.foes.some(e=>visible(b,e)),'no visible opening target in '+i+'/'+d);
       for(const e of b.foes) {
+        deployed[d].add(e.kind);
         assert(allKinds.has(e.kind)&&e.hp>0&&e.h>1.65,'invalid roster entry');
         assert(Math.abs(e.x)+e.r<b.wide&&Math.abs(e.z)+e.r<b.long,'off-map actor');
         assert(!b.boxes.some(o=>Math.abs(e.x-o.x)<o.w/2+e.r && Math.abs(e.z-o.z)<o.d/2+e.r),'embedded actor '+i);
+      }
+      if(b.boss==='proxy'){
+        const e=b.foes[0];
+        b.action('jump');b.prepare(e,8);
+        assert(b.zones.length>0);
+        b.hit(e,Math.ceil(e.max*.5));
+        assert(e.phase&&e.h===heights.mutant&&!b.scored&&!b.zones.length,'invalid mutant transition');
+        assert.equal(e.kind,'proxy');assert.equal(e.hp,Math.floor(e.max*.5));
+        b.prepare(e,6);assert.equal(e.action.type,'dash','transformed phase opens with a charge');
+        deployed[d].add('mutant')
       }
     }
     const b=room(i),p=b.player;
@@ -70,6 +84,62 @@ const assert = require('node:assert/strict');
     const stopped=b.t;advance(b,5,{fire:true});assert.equal(b.t,stopped);
   }
   assert.equal(seen.size,10);assert(seen.has('echo')&&briefing(40).length);
+  for(const [i,units] of deployed.entries())assert.deepEqual(units,allKinds,'missing character in '+modes[i]);
+  {
+    // Exercise real timers with a stationary target, including pursuit around low cover.
+    for(let i=0;i<40;i++){
+      const b=room(i,0);if(b.trains||b.boss)continue;
+      const anchor=b.tower&&[b.tower.x,b.tower.z];
+      b.player.iframes=30;
+      advance(b,1320);
+      for(const e of b.foes){
+        assert(e.cycle>0,'no attacks: '+i+' / '+e.kind);
+        assert(Number.isFinite(e.x+e.y+e.z+e.dir),'invalid pose: '+i+' / '+e.kind);
+      }
+      if(anchor)assert.deepEqual([b.tower.x,b.tower.z],anchor,'tower moved');
+    }
+  }
+  function isolate(index,kind){
+    const b=room(index,2),e=b.foes.find(f=>f.kind===kind);
+    assert(e,'missing foe: '+kind);
+    b.boxes=[];b.foes=[e];b.ready=0;b.player.iframes=10;
+    Object.assign(e,{x:0,z:b.player.z-9,dir:Math.PI});
+    b.prepare(e,9);
+    return [b,e]
+  }
+  {
+    const [b,e]=isolate(1,'machinegun');
+    b.release(e);assert.equal(b.rounds.length,1);
+    advance(b,12);assert.equal(b.rounds.length,2);
+    advance(b,18);assert.equal(b.rounds.length,4);
+    assert(b.rounds[0].z>b.rounds[3].z,'burst must be staggered');
+  }
+  {
+    const [b,e]=isolate(2,'drone');
+    e.y=1.55;b.player.pitch=-.1;b.action('fire');
+    assert.equal(e.hp,1,'empty air below a drone must not register a hit');
+    b.player.pitch=.09;b.player.fire=0;b.action('fire');assert.equal(e.hp,0,'drone must fall to a single hit');
+  }
+  {
+    const [b,e]=isolate(5,'piercer');
+    assert.equal(e.action.type,'beam');assert(e.action.windup>=1);
+    b.player.iframes=0;b.player.x+=2;b.release(e);
+    assert.equal(b.player.hp,5,'evading the marked beam should work');
+  }
+  {
+    const [b,e]=isolate(6,'turret');
+    b.release(e);assert.equal(b.rounds.length,5);
+    assert.equal(new Set(b.rounds.map(r=>r.x)).size,5,'five parallel lanes');
+    const [shells]=isolate(10,'mortarTurret');
+    assert.equal(shells.zones.length,3);assert.equal(new Set(shells.zones.map(z=>z.life)).size,3);
+    const [single]=isolate(4,'mortar');assert.equal(single.zones.length,1);
+  }
+  {
+    const [b,e]=isolate(11,'hunter');
+    assert.equal(e.action.type,'guard');b.action('fire');
+    assert.equal(e.hp,e.max);assert.equal(e.action,null);assert.equal(b.rounds.length,1);
+    advance(b,26);b.action('fire');assert(e.hp<e.max,'reflection should leave an opening');
+  }
   {
     const b=room(0),p=b.player,e=b.foes[0];assert.equal(look(p).z,-1);
     b.action('fire');assert.equal(p.ammo,5);assert(e.hp<e.max);
@@ -102,5 +172,5 @@ const assert = require('node:assert/strict');
     assert.equal(p.hp,0,'lethal hit cannot be undone by a same-frame pickup');
     assert(!h.used);const stopped=b.t;advance(b,5,{forward:1});assert.equal(b.t,stopped);
   }
-  console.log('FPS simulation: 160 opening layouts, 40 exits, train, 10 bosses, combat, death PASS');
+  console.log('FPS simulation: 160 openings, 40 exits, 22 designs per difficulty, train, pursuit, fixed towers, drones, volleys, mutant phase, death PASS');
 })().catch(error=>{console.error(error);process.exitCode=1;});

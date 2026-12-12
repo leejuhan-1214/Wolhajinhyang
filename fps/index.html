@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#07131b"><title>월하잔향 3D  /  MOONLIT ECHO</title>
 <link rel="preload" as="font" href="vendor/black-han-sans/black-han-sans-korean-400-normal.woff2" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=cast3">
 </head><body>
 <canvas id="world" aria-label="월하잔향 3D 작전 화면" tabindex="0"></canvas>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -19,7 +19,7 @@
       <button id="settings"><i class="sliders"></i>설정 및 조작법</button>
     </nav>
   </div>
-  <div id="menuFoot"><a href="../index.html">← 2D 원작</a><span>3D EDITION　 /　 01</span></div>
+  <div id="menuFoot"><a href="../index.html">← 2D 원작</a><span>3D EDITION　 /　 02</span></div>
   <div class="identity"><small>OPERATOR　 /　 M–07</small><strong>한서린</strong></div>
 </main>
 <div id="tools"><button id="sound" title="음소거" aria-label="음소거"><svg viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q20 12 16 16M19 5Q26 12 19 19"/></svg></button>
@@ -28,9 +28,15 @@
 <button class="back" id="exitView">←　돌아가기</button>
 <aside><div class="micro" id="unitCode"></div><h2 id="unitName"></h2><p id="lore"></p>
 <div class="poses"><button data-pose="idle" class="chosen">대기</button><button data-pose="run">달리기</button><button data-pose="attack">공격</button></div>
-<div class="tip">드래그 회전　·　휠 확대</div></aside>
+<div class="tip">드래그 회전　·　휠 확대</div>
+<button id="sheet" aria-haspopup="dialog">삼면도 보기　↗</button></aside>
 <div class="ribbon"><button id="prev" aria-label="이전 기체">‹</button><span id="count"></span><button id="next" aria-label="다음 기체">›</button></div>
 </section>
+<dialog id="blueprint">
+ <header><b id="plateName"></b><button id="plateClose" aria-label="삼면도 닫기">닫기　×</button></header>
+ <img id="plateArt" alt="">
+ <footer><span>정면</span><span>측면</span><span>후면</span></footer>
+</dialog>
 <div id="combat" hidden>
  <div id="mission"><b id="room"></b><span id="order"></span></div>
  <button id="pause" aria-label="일시정지">Ⅱ</button>
@@ -49,6 +55,6 @@
  <div id="choices"></div><div id="actions"></div>
 </div></section>
 <div id="load"><div class="boot"><i class="crest"></i><strong>월하잔향</strong><span id="status">3D 전장 준비 중</span><a href="../index.html" hidden>2D 원작 실행</a></div></div>
-<script src="../story-data.js?v=3.13.0"></script><script type="module" src="game.js?v=1"></script>
+<script src="../story-data.js?v=3.13.0"></script><script type="module" src="game.js?v=cast3"></script>
 <script>window.addEventListener('error',function(e){if(!document.querySelector('#load').hidden){document.querySelector('#status').textContent='3D 화면을 불러오지 못했어요. 하드웨어 가속을 켜고 새로고침해 주세요.';document.querySelector('#load a').hidden=false;}},true)</script>
 </body></html>

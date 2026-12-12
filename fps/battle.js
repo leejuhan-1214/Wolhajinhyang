@@ -1,9 +1,37 @@
-import {chooseAttack} from './tactics.js';
+import {chooseAttack} from './tactics.js?v=cast3';
 export const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n));
 export const norm=(x,z)=>Math.hypot(x,z)||.00001;
 const around=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),TAU=Math.PI*2;
 export const modes=['쉬움','보통','어려움','지옥'];
-const heights={guard:1.93,rusher:1.91,shield:2,heavy:2.05,breaker:2.6,warden:2.72,hunter:2.53,furnace:2.68,oracle:2.56,weaver:2.66,revenant:2.7,censor:2.66,proxy:2.57,echo:1.88};
+// Shared world-space scale for the gallery, animation rigs and hit volumes.
+export const heights=Object.freeze({
+ player:1.88,rusher:1.91,guard:1.93,machinegun:2.04,piercer:2.08,mortar:2.01,drone:1.67,
+ shield:2,turret:2.26,mortarTurret:2.35,breaker:2.6,hunter:2.53,oracle:2.56,
+ revenant:2.7,proxy:2.57,warden:2.72,furnace:2.68,weaver:2.66,censor:2.66,echo:1.88,
+ mutant:2.85,heavy:2.05
+});
+const durability={guard:3,rusher:2,shield:5,heavy:6,machinegun:4,piercer:3,mortar:3,drone:1,turret:8,mortarTurret:7};
+// One authored vanguard per combat room. On smaller difficulties the supporting
+// ranks are removed first; reinforcements never duplicate a stationary tower.
+const formations=[
+ [
+  ['guard','rusher','guard'],['rusher','machinegun','guard'],['shield','guard','drone','rusher'],null,
+  ['mortar','guard','rusher'],['piercer','drone','guard'],['turret','shield','rusher','guard']
+ ],[
+  ['heavy','mortar','guard','rusher'],null,['mortarTurret','rusher','shield','guard'],null,
+  ['piercer','guard','machinegun','drone'],['drone','shield','mortar','guard'],['turret','heavy','rusher','drone']
+ ],[
+  ['machinegun','drone','shield','guard'],['piercer','rusher','mortar','guard'],['mortarTurret','shield','drone','guard'],null,
+  ['turret','drone','piercer','guard'],['heavy','machinegun','shield','rusher'],['mortar','piercer','drone','shield']
+ ],[
+  ['turret','drone','machinegun','rusher'],['mortarTurret','guard','piercer','shield'],['rusher','heavy','mortar','guard'],null,
+  ['shield','drone','machinegun','rusher'],['heavy','rusher','piercer','guard'],['turret','mortar','shield','drone']
+ ],[
+  ['mortarTurret','heavy','guard','drone'],['rusher','machinegun','piercer','guard'],['turret','guard','mortar','rusher'],null,
+  ['drone','piercer','rusher','shield'],['mortarTurret','drone','machinegun','guard'],['heavy','rusher','shield','piercer']
+ ]
+];
+const fixed=kind=>kind==='turret'||kind==='mortarTurret';
 const layouts=[
  [[-6,3,4,2,1.3],[6,-3,4,2,1.3],[-8,-9,3,4,2.6],[8,9,3,3,2.2]],
  [[-4,7,2,5,2.6],[5,-7,2,6,2.3],[5,3,4,2,1.1],[-6,-4,5,2,1.3],[1,-1,2,3,1.1]],
@@ -41,43 +69,72 @@ export class Battle{
  constructor(index,act,diff,emit=()=>{}){
   Object.assign(this,layout(index));this.index=index;this.act=act;this.diff=diff;this.emit=emit;this.t=0;
   this.foes=[];this.rounds=[];this.zones=[];this.heals=[];this.done=false;this.clear=false;this.trains=index===9;
-  this.player={x:0,z:this.long-3,y:0,h:1.82,r:.35,vx:0,vz:0,vy:0,yaw:0,pitch:0,ground:true,jumps:2,hp:5,ammo:6,iframes:1,fire:0,reload:0,slash:0,slashCD:0,burst:0,dash:0,dashCD:0,step:0,combo:0};
+  this.player={x:0,z:this.long-3,y:0,h:heights.player,r:.35,vx:0,vz:0,vy:0,yaw:0,pitch:0,ground:true,jumps:2,hp:5,ammo:6,iframes:1,fire:0,reload:0,slash:0,slashCD:0,burst:0,dash:0,dashCD:0,step:0,combo:0};
   const n=index%8,s=Math.floor(index/8),boss=n===3?act.mid:n===7?act.boss:null;
   this.boss=boss;this.ready=boss?3.8:index===0?2.3:1.3;this.gate={x:0,z:-this.long+1.9};
   const spots=[[0,-4],[-5,-7],[5,-9],[-9,2],[9,0],[2,-11],[-4,-12],[8,-11],[-8,-11]];
   const count=boss?1:this.trains?0:Math.ceil((index===0?3:4+Math.floor((s+n)/2))*[.55,.78,1,1][diff]);
+  const vanguard=formations[s][n];
+  const support=vanguard?.filter(k=>['rusher','guard','drone','shield'].includes(k));
   for(let i=0;i<count;i++){
-   const kind=boss||(i===0?'guard':['rusher','guard','shield','rusher','heavy','guard'][(index+i-1)%Math.min(6,2+index)]);
-   const [x,z]=spots[i];const pos=this.free(x,z,.58);
-   const hp=boss?Math.ceil((n===3?21+s*3:30+s*5)*[.5,.72,1,1.12][diff]):({guard:3,rusher:2,shield:5,heavy:6})[kind];
-   this.foes.push({...pos,kind,y:0,h:heights[kind],boss:!!boss,r:boss?.57:.41,hp,max:hp,dir:Math.PI,cycle:0,side:i%2?1:-1,
+   const kind=boss||vanguard[i]||support[(index+i)%support.length];
+   const [x,z]=spots[i],anchored=fixed(kind);
+   const pos=anchored?this.free(index%3===0?-4:4,z,.82,heights[kind]*.63):this.free(x,z,.63);
+   const hp=boss?Math.ceil((n===3?21+s*3:30+s*5)*[.5,.72,1,1.12][diff]):durability[kind];
+   this.foes.push({...pos,kind,y:kind==='drone'?1.2:0,h:heights[kind],boss:!!boss,phase:false,anchored,r:anchored?.62:boss?.57:.41,hp,max:hp,dir:Math.PI,cycle:0,side:i%2?1:-1,
     cool:.65+i*.41,action:null,hurt:0,stun:0,dead:0,speed:0,flash:0,dash:0,id:i,guard:kind==='shield'?2:0})
+  }
+  this.tower=this.foes.find(e=>e.anchored);
+  if(this.tower){
+   const {x,z,r,h}=this.tower;
+   this.towerBounds={x,z,w:2*r,d:2*r,h};
   }
   if(!this.trains){for(const side of [-1,1])this.heals.push({...this.free((this.wide-2)*side,side*7,.5),used:false})}
   this.total=count;this.scored=0;this.coupler={x:0,y:3,z:-9};this.boarded=false;
  }
- free(x,z,r){
+ free(x,z,r,sight=0){
+  let fallback;
   for(let k=0;k<240;k++){
    const a=k*2.4,l=.55*Math.sqrt(k),p={x:clamp(x+Math.cos(a)*l,-this.wide+1,this.wide-1),z:clamp(z+Math.sin(a)*l,-this.long+2,this.long-2)};
-   if(this.boxes.every(b=>!within(p.x,p.z,b,r))&&this.foes.every(e=>around(e,p)>1.65))return p;
-  }return {x:0,z:-this.long+2}
+   if(this.boxes.some(b=>within(p.x,p.z,b,r))||this.foes.some(e=>around(e,p)<=1.65))continue;
+   if(sight){
+    // A static tower needs a usable opening lane: unlike walkers it cannot relocate.
+    fallback??=p;
+    const o={...p,y:sight},v=rayTo(o,this.eye);
+    if(blockRay(o,v,this.boxes,v.l,.08)<v.l||v.l>=25)continue;
+   }
+   return p
+  }return fallback||{x:0,z:-this.long+2}
  }
  get eye(){const p=this.player;return{x:p.x,y:p.y+1.6,z:p.z}}
  move(p,dx,dz){
+  if(p.anchored)return;
   const r=p.r;
   for(const [k,v,bound] of [['x',dx,this.wide],['z',dz,this.long]]){
    if(!v)continue;
    const old=p[k];p[k]=clamp(old+v,-bound+r+.32,bound-r-(k==='z'&&v<0?.95:.32));
-   for(const b of this.boxes)if(p.y<b.h-.02&&within(p.x,p.z,b,r)){
+   for(const b of this.boxes)if((p.kind==='drone'||p.y<b.h-.02)&&within(p.x,p.z,b,r)){
     const side=(k==='x'?b.w:b.d)/2+r;
     p[k]=old<b[k]?b[k]-side-.001:b[k]+side+.001;
    }
+   const tower=this.tower;
+   if(tower?.hp>0&&around(tower,p)<tower.r+r)p[k]=old;
   }
  }
  hit(e,n){
   if(e.hp<=0)return;e.hp=Math.max(0,e.hp-n);e.hurt=.17;e.stun=Math.max(e.stun,e.boss?.045:.21);
-  this.emit('hit',{x:e.x,y:e.h*.65,z:e.z},e.hp===0?0xffbc56:0x81f7ff);
-  if(e.hp===0){e.action=null;e.speed=0;this.scored++;this.emit('kill',{x:e.x,y:e.h*.5,z:e.z},0xff6542)}
+  this.emit('hit',{x:e.x,y:e.y+e.h*.65,z:e.z},e.hp===0?0xffbc56:0x81f7ff);
+  if(e.hp===0){e.action=null;e.salvo=null;e.speed=0;this.scored++;this.emit('kill',{x:e.x,y:e.y+e.h*.5,z:e.z},0xff6542)}
+  else if(e.boss&&!e.phase&&e.hp<=e.max*.5){
+   e.phase=true;
+   if(e.kind==='proxy'){
+    // Replace the old attack and its unspent markers, not the encounter, HP or score.
+    Object.assign(e,{h:heights.mutant,action:null,cycle:0,cool:.36,stun:.72,speed:0,flash:.55});
+    this.zones=this.zones.filter(z=>z.owner!==e||z.active);
+    this.tip='대역-13 변이   ·   돌진에 대비하세요';this.tipUntil=this.t+1.8;
+    this.emit('impact',{x:e.x,y:1.7,z:e.z},0x86ffc0)
+   }
+  }
  }
  hurt(n,from){
   const p=this.player;if(p.iframes>0||p.dash>0||p.hp<=0||this.clear)return;
@@ -102,7 +159,7 @@ export class Battle{
    p.slash=.37;p.slashCD=.46;p.reload=0;this.emit('slash');
    const eye=this.eye,d=look(p);
    for(const e of this.foes){
-    const v=rayTo(eye,{x:e.x,y:e.h*.63,z:e.z});
+    const v=rayTo(eye,{x:e.x,y:e.y+e.h*.63,z:e.z});
     if(e.hp>0&&v.l<3.35+e.r&&(v.x*d.x+v.y*d.y+v.z*d.z>.235||v.l<1.2)&&blockRay(eye,v,this.boxes)>=v.l-.18){
      e.guard=0;this.hit(e,4);if(!p.ground)p.jumps=Math.max(1,p.jumps)
     }
@@ -116,14 +173,21 @@ export class Battle{
    for(const e of this.foes)if(e.hp>0){
     const o={x:e.x-a.x,z:e.z-a.z},t=(o.x*d.x+o.z*d.z)/Math.max(.0001,d.x*d.x+d.z*d.z);
     if(t<0||t>best+.08)continue;
-    const y=a.y+d.y*t,margin=Math.min(.32,.04+t*.014);
+    const y=a.y+d.y*t-e.y,margin=Math.min(.32,.04+t*.014);
     if(Math.hypot(o.x-d.x*t,o.z-d.z*t)<e.r+margin&&y>-.05&&y<e.h+margin){
      target=e;best=t;head=y>e.h*.79
     }
    }
    if(target){
     const e=target;
-    if(e.guard>0||e.action?.type==='guard'){e.guard=Math.max(0,e.guard-1);this.emit('parry',point(a,d,best),0xf8ca4e)}
+    if(e.guard>0||e.action?.type==='guard'){
+     e.guard=Math.max(0,e.guard-1);this.emit('parry',point(a,d,best),0xf8ca4e);
+     if(e.kind==='hunter'){
+      // One return per mirrored stance. The shield then drops for a short opening.
+      this.shoot(e,{...e.action,count:1,speed:11,goal:a});e.action=null;e.cool=1.15;e.flash=.22;
+      this.tip='반사장 해제   ·   지금 반격하세요';this.tipUntil=this.t+1
+     }
+    }
     else this.hit(e,(head?3:2)+(best<6?1:0))
    }
    this.emit('trace',point(a,d,best),0x92faff);p.pitch=clamp(p.pitch+.012,-1.23,1.23);
@@ -144,7 +208,8 @@ export class Battle{
   for(let i=0;i<q.length;i++){const k=q[i];
    for(const j of [k-W,k+W,k+1,k-1]){
     const x=j%W-this.wide,z=Math.floor(j/W)-this.long;
-    if(a[j]!==-1||Math.abs(x)>=this.wide||Math.abs(z)>=this.long||this.boxes.some(b=>within(x,z,b,.64)))continue;
+    if(a[j]!==-1||Math.abs(x)>=this.wide||Math.abs(z)>=this.long||this.boxes.some(b=>within(x,z,b,.64))||
+       (this.tower?.hp>0&&Math.hypot(this.tower.x-x,this.tower.z-z)<1.1))continue;
     a[j]=a[k]+1;q.push(j)
    }
   }
@@ -159,13 +224,21 @@ export class Battle{
   }
  }
  prepare(e,dist){
-  const a=chooseAttack(e.kind,e.cycle++,e.hp<=e.max*.5,dist),p=this.player;
+  const a=chooseAttack(e.kind,e.cycle++,e.phase,dist),p=this.player;
   a.windup*=this.diff===0?1.32:this.diff===3?.86:1;a.left=a.windup;
-  a.goal={x:p.x,y:p.y+1.05,z:p.z};a.origin={x:e.x,y:e.h*.68,z:e.z};
+  a.goal={x:p.x,y:p.y+1.05,z:p.z};a.origin={x:e.x,y:e.y+e.h*.68,z:e.z};
   a.dir=rayTo(a.origin,a.goal);a.end=point(a.origin,a.dir,blockRay(a.origin,a.dir,this.boxes,Math.min(55,a.dir.l+4)));
   if(['meteor','gas'].includes(a.type))for(let i=0;i<a.count;i++){
    const k=TAU*i/a.count+e.cycle,r=i?2.6+i*.23:0;
-   this.zones.push({x:p.x+Math.cos(k)*r,z:p.z+Math.sin(k)*r,r:1.65,life:a.windup+i*.15,gas:a.type==='gas',active:false,color:a.color,owner:e})
+   let x=p.x,z=p.z;
+   for(let j=0;i&&j<16;j++){
+    const angle=k+TAU*j/16;
+    x=p.x+Math.cos(angle)*r;z=p.z+Math.sin(angle)*r;
+    if(Math.abs(x)<this.wide-1&&Math.abs(z)<this.long-1&&!this.boxes.some(b=>within(x,z,b,.25))&&
+       !this.zones.some(b=>Math.hypot(b.x-x,b.z-z)<1.75))break;
+    x=p.x;z=p.z
+   }
+   this.zones.push({x,z,r:1.65,life:a.windup+i*.15,gas:a.type==='gas',active:false,color:a.color,owner:e})
   }
   e.action=a;
  }
@@ -185,32 +258,59 @@ export class Battle{
    return
   }
   if(a.type==='blink'){const to=this.free(p.x+e.side*6,p.z-4,.7);e.x=to.x;e.z=to.z;e.side*=-1;this.emit('kill',{...to,y:1},a.color)}
-  const origin={x:e.x,y:e.h*.66,z:e.z},v=rayTo(origin,a.goal),speed=a.speed*[.73,.88,1,1.12][this.diff];
+  if(e.kind==='machinegun'){
+   // Track the player between shots instead of releasing a single four-wide fan.
+   e.salvo={...a,count:1,left:.15,remaining:a.count-1};this.shoot(e,e.salvo)
+  }else this.shoot(e,a)
+ }
+ shoot(e,a){
+  const origin={x:e.x,y:e.y+e.h*.66,z:e.z},v=rayTo(origin,a.goal),speed=a.speed*[.73,.88,1,1.12][this.diff];
   for(let i=0;i<a.count;i++){
    const angle=a.type==='ring'?i/a.count*TAU:a.count===1?0:(i/(a.count-1)-.5)*a.spread;
    const vx=v.x*Math.cos(angle)-v.z*Math.sin(angle),vz=v.z*Math.cos(angle)+v.x*Math.sin(angle);
-   this.rounds.push({...origin,vx:vx*speed,vz:vz*speed,vy:v.y*speed,color:a.color,life:5,damage:a.damage})
+   const lane=e.kind==='turret'?(i-(a.count-1)/2)*.79:0;
+   this.rounds.push({x:origin.x+lane*v.z,y:origin.y,z:origin.z-lane*v.x,vx:vx*speed,vz:vz*speed,vy:v.y*speed,color:a.color,life:5,damage:a.damage})
   }
  }
  enemy(e,dt){
   const p=this.player;e.hurt=Math.max(0,e.hurt-dt);e.flash=Math.max(0,e.flash-dt);
   if(e.hp<=0){e.dead=Math.min(1,e.dead+dt*2.2);return}
+  if(e.kind==='drone')e.y=1.2+.36*Math.sin(this.t*1.87+e.id);
   const dx=p.x-e.x,dz=p.z-e.z,dist=norm(dx,dz);
   if(!e.dash)e.dir=Math.atan2(-dx,-dz);
   if(this.ready>0)return;
   if(e.stun>0){e.stun-=dt;return}
+  if(e.salvo){
+   const a=e.salvo;
+   if((a.left-=dt)<=0){
+    a.goal={x:p.x,y:p.y+1.05,z:p.z};e.flash=.13;this.shoot(e,a);
+    this.emit('enemy',a.origin,a.color);a.left+=.15;
+    if(--a.remaining===0)e.salvo=null
+   }
+   return
+  }
   if(e.dash>0){
    e.dash=Math.max(0,e.dash-dt);this.move(e,e.dx*e.dashSpeed*dt,e.dz*e.dashSpeed*dt);
    if(!e.impacted&&dist<1.48&&p.y<1.4){this.hurt(1,e);e.impacted=true}
    e.speed=1;return
   }
   if(e.action){e.speed=0;e.action.left-=dt;if(e.action.left<=0)this.release(e);return}
-  const o={x:e.x,y:e.h*.63,z:e.z},v=rayTo(o,this.eye),blocked=blockRay(o,v,this.boxes,v.l,.06)<v.l;
-  const close=e.kind==='rusher'||e.kind==='revenant'||e.kind==='echo',prefer=close?2.6:e.boss?6.5:7.5;
-  const goal=blocked&&this.way?this.way(e):p;
+  const o={x:e.x,y:e.y+e.h*.63,z:e.z},v=rayTo(o,this.eye),blocked=blockRay(o,v,this.boxes,v.l,.06)<v.l;
+  if(e.anchored){
+   // The fixed unit can turn but cannot walk away from its base, even if crowded.
+   if((e.cool-=dt)<=0&&!blocked&&dist<25)this.prepare(e,dist);
+   return
+  }
+  const close=e.kind==='rusher'||e.kind==='revenant'||e.kind==='echo'||(e.kind==='proxy'&&e.phase);
+  const prefer=close?2.6:e.boss?6.5:e.kind==='piercer'||e.kind==='mortar'?12:7.5;
+  // The optic can see over low cover even when the chassis needs to walk around it.
+  const approach=dist-prefer,feet={x:e.x,y:.1,z:e.z},dir={x:dx/dist,y:0,z:dz/dist};
+  const detour=blocked||(approach>1&&(blockRay(feet,dir,this.boxes,approach,e.r+.06)<approach||
+   (this.tower?.hp>0&&clip(feet,dir,this.towerBounds,approach,e.r+.06)<approach)));
+  const goal=detour&&this.way?this.way(e):p;
   const l=norm(goal.x-e.x,goal.z-e.z),forward=blocked||dist>prefer+1?1:dist<prefer-1?-.6:0;
-  const sx=(goal.x-e.x)/l,sz=(goal.z-e.z)/l,side=blocked?0:e.side*(e.boss?.73:.35)*Math.sin(this.t*1.45+e.id);
-  const speed=(close?4.3:e.boss?3.3:2.25)*(this.diff===0?.72:1);
+  const sx=(goal.x-e.x)/l,sz=(goal.z-e.z)/l,side=detour?0:e.side*(e.boss?.73:e.kind==='drone'?.86:.35)*Math.sin(this.t*1.45+e.id);
+  const speed=(close?4.3:e.boss?3.3:e.kind==='drone'?3.5:2.25)*(this.diff===0?.72:1);
   this.move(e,(sx*forward+sz*side)*speed*dt,(sz*forward-sx*side)*speed*dt);e.speed=Math.min(1,Math.abs(forward)+Math.abs(side));
   if((e.cool-=dt)<=0&&!blocked&&dist<(close?12:22))this.prepare(e,dist);
  }
@@ -240,7 +340,7 @@ export class Battle{
   }
   if(!this.clear&&!this.trains&&(!this.way||this.t>this.navTime)){this.path();this.navTime=this.t+.45}
   for(const e of this.foes){
-   this.enemy(e,dt);if(e.hp<=0)continue;
+   this.enemy(e,dt);if(e.hp<=0||e.anchored)continue;
    for(const b of [p,...this.foes]){
     if(b===e||b.hp<=0||b.y>e.h)continue;
     const k=norm(e.x-b.x,e.z-b.z),d=e.r+b.r+.1-k;

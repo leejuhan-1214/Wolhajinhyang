@@ -6,9 +6,9 @@ const V = THREE.Vector3;
 const clamp = n => Math.max(0, Math.min(1, n || 0));
 const ease = n => { const t = clamp(n); return t*t*(3-2*t); };
 const TAU = 2*Math.PI;
-const carbon = 0x15212d, black = 0x080f19, rubber = 0x202937, gunmetal = 0x374655;
-const steel = 0x718392, silver = 0xa8bfca, ivory = 0xe3e1d6, white = 0xf4f2e9;
-const red = 0xc33936, brass = 0xd49c51, aqua = 0x4efbec, ice = 0xd6ffff, amber = 0xffaa4d;
+const carbon = 0x282832, black = 0x0f1019, rubber = 0x211f27, gunmetal = 0x47434a;
+const steel = 0x777078, silver = 0xcbc8c4, ivory = 0xe3d9c9;
+const red = 0x742733, brass = 0xb98956, gilt = 0xedc994, aqua = 0x5de9e3, ice = 0xd6ffff, amber = 0xffbb5c;
 
 function group(parent) {
   const node = new THREE.Group();
@@ -20,7 +20,7 @@ function profiles(parent, materials) {
   const batches = new Map(), colors = new Map();
   function sweep(rows, color, light = 0, matrix) {
     const mat = materials[light];
-    if (!batches.has(mat)) batches.set(mat, {vertices:[], rgb:[]});
+    if (!batches.has(mat)) batches.set(mat, {vertices:[], rgb:[], sheets:[]});
     const {vertices, rgb} = batches.get(mat);
     if (!colors.has(color)) colors.set(color, new THREE.Color(color));
     const c = colors.get(color);
@@ -66,10 +66,35 @@ function profiles(parent, materials) {
     const b = Math.min(w,h)*.28;
     sweep([[0,0,0,w,h,b],[0,0,length,w*taper,h*taper,b*taper]],color,light,mx);
   }
+  // A sheet made from rows of points. Adjacent rows share vertices, so the
+  // light slides across the curved metal instead of breaking at each facet.
+  function shell(rows, color, closed=false) {
+    const mat=materials[0];
+    if(!batches.has(mat))batches.set(mat,{vertices:[],rgb:[],sheets:[]});
+    batches.get(mat).sheets.push({rows,color,closed});
+  }
   function finish() {
     const meshes=[];
     for(const [mat,b] of batches) {
       const g=new THREE.BufferGeometry();
+      if(b.sheets.length){
+        // Keep the hard creases of the original sweeps independent.
+        const index=Array.from({length:b.vertices.length/3},(_,i)=>i);
+        for(const {rows,color,closed} of b.sheets){
+          const offset=b.vertices.length/3, cols=rows[0].length;
+          const c=new THREE.Color(color);
+          for(let j=0;j<rows.length;j++){
+            for(let i=0;i<cols;i++){
+              const p=rows[j][i];
+              b.vertices.push(p.x,p.y,p.z);b.rgb.push(c.r,c.g,c.b);
+              if(j===rows.length-1||(!closed&&i===cols-1))continue;
+              const a=offset+j*cols+i,d=offset+j*cols+(i+1)%cols;
+              index.push(a,a+cols,d+cols,a,d+cols,d);
+            }
+          }
+        }
+        g.setIndex(index);
+      }
       g.setAttribute('position',new THREE.Float32BufferAttribute(b.vertices,3));
       g.setAttribute('color',new THREE.Float32BufferAttribute(b.rgb,3));
       g.computeVertexNormals();
@@ -79,58 +104,104 @@ function profiles(parent, materials) {
     }
     return meshes;
   }
-  return {plate,rod,sweep,finish};
+  return {plate,rod,sweep,shell,finish};
 }
 
-// White enamel cuffs, a service stripe and staggered plates reveal the wrist
-// articulation. The metallic digits wrap around the left side of the housing.
+// Curved M-07 vambrace. u runs from the elbow to the wrist; a is measured
+// from the top of the forearm. Each leaf has a bronze lip, shadow gap and a
+// separately lofted ridge. The wrap, fasteners and cuffs follow the same arc.
 function makeArm(p, from, to, side) {
-  const mix=(u,x=0,y=0)=>from.map((n,i)=>n+(to[i]-n)*u+(i===0?x:i===1?y:0));
-  const band=(a,b,w,h,color,t=1)=>p.rod(mix(a),mix(b),w,h,color,t);
-  band(-.65,.015,.139,.141,carbon,.91);
-  band(0,.98,.117,.12,carbon,.68);
-  band(.04,.58,.129,.128,gunmetal,.86);
-  band(.09,.49,.131,.133,ivory,.88);
-  band(.49,.54,.12,.121,red,.98);
-  band(.55,.61,.113,.116,steel,.96);
-  band(.61,.74,.103,.106,ivory,.94);
-  band(.74,.765,.102,.101,brass);
-  for(let i=0;i<4;i++)band(.775+i*.05,.81+i*.05,.092,.091,rubber,.96);
-  p.rod(mix(.19,.034*side,.054),mix(.635,.029*side,.043),.021,.014,carbon,.76);
-  p.rod(mix(.3,.034*side,.061),mix(.473,.031*side,.056),.006,.006,aqua,.9,1);
-  p.rod(mix(.23,0,.064),mix(.46,0,.058),.025,.009,steel,.82);
-  p.rod(mix(.24,0,.068),mix(.45,0,.063),.021,.006,carbon,.82);
-  for(let i=0;i<3;i++){
-    const u=.338+i*.036;
-    p.rod(mix(u,-.008,.067),mix(u+.012,.008,.067),.003,.003,i===2?brass:silver);
+  const start=new V(...from), axis=new V(...to).sub(start);
+  const x=new V(0,.85,1).cross(axis).normalize(), up=axis.clone().cross(x).normalize();
+  const at=(u,r,a)=>start.clone().addScaledVector(axis,u)
+    .addScaledVector(x,r*Math.sin(a)).addScaledVector(up,r*Math.cos(a)*.91);
+  const pt=(u,r,a)=>at(u,r,a).toArray();
+  const ring=(u,r)=>Array.from({length:24},(_,i)=>at(u,r,TAU*i/24));
+  const sleeve=(rings,color)=>p.shell(rings.map(pair=>ring(...pair)),color,true);
+  const band=(u,v,r,t,color)=>sleeve([[u,r-.004],[u+.003,r],[v-.003,t],[v,t-.004]],color);
+  sleeve([[-.58,.081],[.18,.068],[.37,.064],[.57,.058],[.75,.049],[.96,.039],[1.04,.032]],black);
+  for(const u of [.235,.327]){
+    const r=.073-.018*(u-.235);
+    band(u,u+.074,r,r-.001,red);
+    for(const a of [.008,.061])band(u+a,u+a+.007,r+.0005,r+.0005,0xb05c50);
+    const edge=(v,a)=>pt(u+v,r+.001,a*side);
+    for(const a of [-.07,.31])p.rod(edge(.001,a),edge(.073,a),.004,.004,brass);
+    for(const v of [.002,.072])p.rod(edge(v,-.07),edge(v,.31),.004,.004,gilt);
+    p.rod(edge(.038,-.07),edge(.038,.14),.003,.003,gilt);
   }
-  p.rod(mix(.365,-.034*side,.057),mix(.46,-.032*side,.054),.012,.006,brass);
-  p.rod(mix(.575,.002,.056),mix(.736,.002,.047),.023,.012,gunmetal,.8);
-  p.rod(mix(.606,.002,.062),mix(.691,.002,.055),.006,.006,amber,.84,1);
-  for(let i=0;i<3;i++){
-    const u=.81+i*.055;
-    p.rod(mix(u,.029*side,.029),mix(u+.038,.028*side,.028),.027,.023,gunmetal,.99);
+  sleeve([[.395,.061],[.41,.071],[.57,.066],[.745,.055],[.864,.048],[.874,.042]],carbon);
+  // Overlapping curved scales meet in a chevron along the hand.
+  for(const s of [-1,1])for(let i=0;i<3;i++){
+    const u=.4+i*.137, rad=.073-i*.007;
+    function row(k,h){
+      return Array.from({length:13},(_,j)=>{
+        const f=s>0?j/12:1-j/12;
+        const pos=u+.172*k+.068*(1-f);
+        const r=rad-.008*k+Math.sin(f*Math.PI)*.005+h;
+        return at(pos,r,s*(.025+f*1.85+.19*(1-k)));
+      });
+    }
+    p.shell([row(0,-.006),row(.05,.002),row(.9,.001),row(.95,.002)],i===1?0x35333b:0x413e45);
+    p.shell([row(.95,.002),row(.98,.001),row(1,-.004)],brass);
+    p.shell([row(.98,.0005),row(.99,.0005)],gilt);
+  }
+  for(const s of [-1,1]){
+    const a=.65*s;
+    p.rod(pt(.515,.077,a),pt(.586,.073,.46*s),.0023,.0023,brass,.28);
+    p.rod(pt(.782,.062,a),pt(.795,.049,a),.008,.008,gilt,.68);
+  }
+  // Raised taper with two fine gold inlays running down the spine.
+  const ridge=(u,r,w)=>[-1,-.78,0,.78,1].map((f)=>at(u,r+(1-Math.abs(f))*.006,w*f));
+  const spine=[ridge(.452,.076,.015),ridge(.614,.073,.31),ridge(.784,.063,.17),ridge(.863,.052,.008)];
+  p.shell(spine,gunmetal);
+  for(const j of [0,4])p.shell(spine.map(row=>{
+    const e=row[j].clone().addScaledVector(up,.0007), q=e.clone().lerp(row[2],.11);
+    return j?[q,e]:[e,q];
+  }),brass);
+  // Inset lozenge on the dorsal ridge, echoing the mantle clasps.
+  const pin=pt(.63,.079,0);
+  for(const s of [-1,1]){
+    const l=pt(.601,.078,.101*s);
+    p.rod(l,pin,.0028,.0028,gilt,.8);
+    p.rod(l,pt(.564,.081,0),.0028,.0028,brass,.78);
+  }
+  p.rod(pt(.6,.078,0),pt(.6,.081,0),.006,.006,brass,.83);
+  band(.852,.883,.054,.052,brass);
+  band(.875,.884,.053,.053,gilt);
+  for(let i=0;i<4;i++){
+    const u=.888+i*.026,r=.0465-i*.0011;
+    band(u,u+.02,r,r-.0005,i===1?gunmetal:carbon);
+  }
+  band(.987,1.011,.044,.043,brass);
+}
+
+// Three articulated phalanges with a separate dorsal plate and pivot caps.
+function digit(p,joints,r,lift) {
+  const top=new V(...lift).normalize();
+  for(let j=0;j<joints.length-1;j++){
+    const a=new V(...joints[j]),b=new V(...joints[j+1]),size=r*(1-j*.094);
+    const crown=(t,d)=>a.clone().lerp(b,t).addScaledVector(top,size*d).toArray();
+    p.rod(crown(-.12,0),crown(1.1,0),size,size,rubber,.9);
+    p.rod(crown(.08,.37),crown(.84,.37),size*.71,size*.46,j?carbon:gunmetal,.9);
+    p.rod(crown(.02,.35),crown(.02,.62),size*.37,size*.37,j?brass:gilt,.8);
   }
 }
 
 function supportHand(p) {
-  makeArm(p,[-.55,-.213,.111],[-.123,-.075,-.33],-1);
-  p.rod([-.13,-.077,-.309],[-.078,-.04,-.412],.082,.074,black,.92);
-  p.rod([-.153,-.058,-.31],[-.113,-.018,-.382],.049,.04,gunmetal,.87);
-  p.rod([-.171,-.05,-.319],[-.129,-.013,-.378],.021,.009,steel,.7);
-  p.rod([-.168,-.044,-.321],[-.152,-.03,-.345],.012,.006,ivory,.8);
-  p.rod([-.16,-.044,-.326],[-.143,-.023,-.353],.005,.005,red,.96);
+  makeArm(p,[-.55,-.213,.111],[-.154,-.074,-.303],-1);
+  p.rod([-.165,-.077,-.289],[-.09,-.041,-.404],.079,.069,black,.99);
+  // Fluted metacarpals and the four fingers curl under the fore-end.
   for(let i=0;i<4;i++){
-    const z=-.354-i*.022, y=-.071+Math.sin(i*.95)*.007;
-    p.rod([-.089,y+.008,z],[-.046,y-.009,z-.004],.023,.025,carbon,.89);
-    p.rod([-.047,y-.009,z-.004],[.004,y-.002,z-.006],.022,.023,rubber,.87);
-    p.plate(-.081,y+.005,z,.025,.021,.018,gunmetal,.004);
-    p.plate(-.082,y+.011,z-.002,.021,.004,.011,steel,.001);
+    const z=-.352-i*.022,y=-.065+Math.sin(i*.96)*.006;
+    const a=[-.168+.008*i,-.061+.005*i,-.298-.004*i];
+    const b=[-.105+.007*i,y+.007,z];
+    p.rod(a,b,.019,.032,i%2?carbon:gunmetal,.79);
+    p.rod([a[0]-.008,a[1]+.009,a[2]],[b[0]-.008,b[1]+.009,z],.003,.003,brass,.36);
+    digit(p,[b,[-.055,y-.014,z-.009],[-.012,y-.014,z-.012],[.024,y+.005,z-.016]],.022,[0,-1,.28]);
   }
-  p.rod([-.114,-.035,-.355],[-.094,-.001,-.374],.033,.035,carbon,.88);
-  p.rod([-.095,-.003,-.374],[-.078,.006,-.414],.027,.028,rubber,.85);
-  p.rod([-.101,.007,-.378],[-.085,.016,-.41],.016,.012,steel,.78);
-  p.plate(-.13,-.026,-.343,.021,.013,.025,red,.003);
+  digit(p,[[-.142,-.04,-.311],[-.11,-.005,-.356],[-.091,.011,-.397],[-.075,.009,-.424]],.032,[-.6,1,.25]);
+  p.rod([-.169,-.039,-.311],[-.134,-.011,-.375],.038,.014,carbon,.39);
+  p.rod([-.171,-.032,-.309],[-.134,-.008,-.373],.004,.004,brass,.36);
 }
 
 function gripHand(p) {
@@ -138,13 +209,9 @@ function gripHand(p) {
   p.rod([.05,-.09,-.036],[.014,-.066,-.109],.085,.08,carbon,.9);
   for(let i=0;i<4;i++){
     const y=-.066-.019*i, z=-.124+.009*i;
-    p.rod([.032,y,z],[-.025,y,z-.007],.022,.021,rubber,.96);
-    p.rod([-.026,y,z-.008],[-.034,y+.002,z+.02],.019,.02,carbon,.88);
-    p.plate(-.03,y+.003,z+.002,.013,.013,.017,gunmetal,.003);
+    digit(p,[[.032,y,z],[-.025,y,z-.007],[-.034,y+.002,z+.02],[-.031,y+.004,z+.035]],.021,[-1,0,-.2]);
   }
-  p.rod([.028,-.086,-.042],[-.036,-.066,-.052],.031,.03,rubber,.91);
-  p.rod([-.038,-.065,-.05],[-.053,-.047,-.101],.025,.027,carbon,.88);
-  p.plate(-.042,-.052,-.079,.023,.018,.032,gunmetal,.003);
+  digit(p,[[.028,-.086,-.042],[-.036,-.066,-.052],[-.053,-.047,-.101]],.031,[-1,0,.15]);
 }
 
 function receiver(p) {
@@ -234,13 +301,13 @@ function swordModel(p) {
   rod([0,-.182,0],[0,.066,0],.035,.035,black);
   for(let i=0;i<12;i++){
     const y=-.168+i*.018;
-    b(0,y,0,.039,.012,.038,gunmetal,.004,0,i%2?.22:-.22);
+    b(0,y,0,.039,.012,.038,i%2?red:0x4f1925,.004,0,i%2?.22:-.22);
     b(0,y,.019,.014,.007,.002,brass,.001);
   }
   b(0,-.183,0,.044,.025,.043,brass,.006);
   b(0,.051,0,.061,.022,.061,brass,.005);
-  b(0,.066,0,.166,.02,.102,carbon,.007);
-  b(0,.074,0,.154,.011,.099,brass,.004);
+  b(0,.066,0,.166,.02,.102,carbon,.023);
+  b(0,.074,0,.154,.011,.099,brass,.019);
   b(0,.087,0,.051,.019,.026,steel,.003);
   for(const side of [-1,1])b(.062*side,.069,.051,.023,.008,.004,aqua,.001,1);
   const curve=t=>.05*t*t;
@@ -253,24 +320,22 @@ function swordModel(p) {
     rod([x-w*.49,y,.004],[nx-w*.49,ny+.0006,.004],.008,.01,ice,taper,1);
     rod([x+w*.09,y,.008],[nx+w*.09,ny+.0006,.008],.004,.003,aqua,taper,1);
   }
-  makeArm(p,[.21,-.34,.055],[.043,-.071,.008],1);
-  p.rod([.047,-.092,.011],[.033,-.041,.015],.069,.071,rubber,.93);
+  p.rod([.051,-.078,.011],[.033,-.037,.015],.071,.075,rubber,.93);
   b(.024,-.024,.016,.072,.09,.061,carbon,.016);
-  b(.044,-.025,.048,.027,.051,.01,gunmetal,.005,0,.19);
-  b(.043,-.018,.055,.007,.02,.005,steel,.001,0,.19);
   for(let i=0;i<4;i++){
-    b(-.008,-.052+.022*i,.026,.06,.02,.028,rubber,.006);
-    b(-.019,-.051+.022*i,.041,.027,.015,.006,gunmetal,.003);
-    b(-.034,-.052+.022*i,.009,.017,.02,.034,carbon,.006);
+    const y=-.055+i*.023;
+    digit(p,[[.031,y,.028],[-.013,y,.034],[-.034,y,.012],[-.031,y,-.013]],.022,[0,0,1]);
+    p.rod([.054,-.063+i*.014,.036],[.045,y,.047],.015,.015,gunmetal,.74);
   }
-  rod([.046,-.046,.046],[-.005,.013,.047],.03,.031,gunmetal,.8);
+  digit(p,[[.05,-.054,.036],[.024,-.018,.051],[-.005,.011,.049],[-.034,.021,.032]],.031,[0,0,1]);
 }
 
 function sweepPose(node,p,aspectScale){
-  const strike=ease((p-.135)/.59), draw=ease(p/.185), lower=ease((p-.67)/.32);
+  const strike=ease((p-.13)/.54), draw=ease(p/.225), lower=ease((p-.6)/.29);
   const arc=Math.sin(strike*Math.PI);
-  node.position.set((.29-.48*strike)*aspectScale,-.19-.48*(1-draw)-.47*lower+.045*arc,-.39-.074*arc);
-  node.rotation.set(-.58+.24*arc,.16-.31*strike,-1.12+2.92*strike+.13*lower,'ZXY');
+  node.position.set((.23-.42*strike+.09*lower)*aspectScale,
+    -.11-.69*(1-draw)-.43*lower+.025*arc-.064*strike,-.442-.084*arc);
+  node.rotation.set(-.86+.43*arc,.14-.29*strike,-.88+2.61*strike+.44*lower,'ZXY');
   node.updateMatrix();
 }
 
@@ -314,6 +379,12 @@ export function createViewmodel() {
   receiver(body);gripHand(body);body.finish();
   const cuff=profiles(fore,materials);supportHand(cuff);cuff.finish();
   const sword=profiles(blade,materials);swordModel(sword);sword.finish();
+  // The forearm pivots about the wrist, not the sword's axis. It stays
+  // connected to the right shoulder even at full cross-body extension.
+  const swordArm=group(root), vambrace=profiles(swordArm,materials);
+  makeArm(vambrace,[0,0,.405],[0,0,0],1);
+  vambrace.finish();
+  const elbow=new V();
   const ribbon=makeTrail(root);
   const cell=profiles(power,materials);
   cell.plate(0,.053,-.373,.042,.046,.141,carbon,.007);
@@ -336,10 +407,14 @@ export function createViewmodel() {
     for(let n=0;n<Math.min(number,6);n++)meter.plate(-.028+n*.011,-.04,.019,.005,.004,.002,color,.001,1);
     meter.finish();holder.visible=false;return holder;
   });
-  let phase=0, previous=-1, elapsed=0;
+  let phase=0, previous=-1, elapsed=0, stride=0, lean=0;
   function update(dt,state={}) {
-    const speed=clamp(state.speed), recoil=clamp(state.shoot), cut=clamp(state.slash), charge=clamp(state.burst);
-    const reload=clamp(state.reload), strafe=Math.max(-1,Math.min(1,state.strafe || 0));
+    const recoil=clamp(state.shoot), cut=clamp(state.slash), charge=clamp(state.burst);
+    // Exponential lag eases strafes and landings without delaying attacks.
+    const follow=1-Math.exp(-17*Math.max(0,dt||0));
+    stride+=(clamp(state.speed)-stride)*follow;
+    lean+=(Math.max(-1,Math.min(1,state.strafe||0))-lean)*follow;
+    const speed=stride, reload=clamp(state.reload), strafe=lean;
     elapsed+=Math.max(0,dt||0);
     const t=Number.isFinite(state.time)?state.time:elapsed;
     const aspectScale=Math.min(1,Math.max(.42,(state.aspect||1.778)/1.38));
@@ -347,23 +422,35 @@ export function createViewmodel() {
     if(n!==previous) {if(previous>=0)display[previous].visible=false;display[n].visible=true;previous=n;}
     phase+=Math.min(.066,dt||0)*(6+4.5*speed);
     const walk=Math.sin(phase)*speed, lift=Math.sin(phase*2)*speed;
-    const dip=ease(cut/.17)*(1-ease((cut-.71)/.29)), roll=Math.sin(Math.PI*reload);
+    const dip=ease(cut/.145)*(1-ease((cut-.708)/.292)), roll=ease(reload/.29)*(1-ease((reload-.64)/.36));
     const drift=Math.sin(t*2.6)*.002;
+    const kick=recoil*recoil*(1+.33*Math.sin(Math.PI*recoil));
+    const settle=Math.sin(Math.PI*recoil)*(.95-recoil);
+    const portrait=1-aspectScale;
     gun.visible=dip<.965;
-    gun.position.set((.229+walk*.011-strafe*.014-.072*roll)*aspectScale,
-      -.163+drift+lift*.007+recoil*.014-.48*dip-.038*roll-.048*charge,
-      -.392+recoil*.038-.048*(1-aspectScale)-.045*roll);
-    gun.rotation.set(.074+.011*lift+.108*recoil-.18*roll+.008*Math.sin(t*1.35)-.018*(state.pitch||0),
-      .164*aspectScale+.012*walk+.034*roll,-.044-.025*walk-.05*strafe+.023*recoil+.68*roll,'YXZ');
+    gun.position.set((.243+walk*.011-strafe*.014-.072*roll)*aspectScale,
+      -.153+drift+lift*.007+kick*.014-.48*dip+.009*roll-.048*charge-.034*portrait,
+      -.392+kick*.038-.093*portrait-.045*roll);
+    gun.rotation.set(.074+.011*lift+.112*kick-.018*settle-.065*roll+.008*Math.sin(t*1.35)-.018*(state.pitch||0),
+      .158*aspectScale+.012*walk+.034*roll,-.044-.025*walk-.05*strafe+.023*kick+.39*roll-.073*charge,'YXZ');
     gun.scale.setScalar(.82+.18*aspectScale);
-    fore.position.set(-.021*roll,-.122*roll,.119*roll+.009*recoil);
-    fore.rotation.x=-.18*roll;
-    power.position.z=.057*recoil+.039*roll;
-    power.position.y=.066*roll;
-    flash.visible=recoil>.55 && gun.visible;
-    flash.scale.setScalar(.28+recoil*.88);flash.rotation.z=t*20;
+    const rack=ease((reload-.28)/.21)*(1-ease((reload-.5)/.18));
+    const slide=.027*Math.sin(Math.PI*recoil)+.122*rack;
+    fore.position.set(-.022*roll,-.02*roll,.017*roll+slide);
+    fore.rotation.x=-.052*roll;
+    power.position.z=.051*recoil+.094*rack;
+    power.position.y=.019*roll;
+    flash.visible=recoil>.71 && gun.visible;
+    flash.scale.setScalar(.14+.92*ease((recoil-.71)/.29));flash.rotation.z=t*20;
     blade.visible=cut>0&&cut<1;
-    if(blade.visible)sweepPose(blade,cut,aspectScale);
+    swordArm.visible=blade.visible;
+    if(blade.visible){
+      sweepPose(blade,cut,aspectScale);
+      swordArm.position.set(.044,-.067,.008).applyMatrix4(blade.matrix);
+      elbow.set(.385*aspectScale,-.54,-.112);
+      swordArm.lookAt(elbow);
+      swordArm.scale.z=elbow.distanceTo(swordArm.position)/.405;
+    }
     ribbon(cut,aspectScale);
   }
   update(0);
